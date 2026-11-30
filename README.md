@@ -191,7 +191,7 @@ for i in {1..100}; do curl -s -o /dev/null http://130.193.58.173:8080/api/bullet
 ## Скриншоты дашбордов
 
 - ![HTTP Metrics](assets/http-metrics.png)
-- ![Application Health](assets/app-health.png)
+- ![Application Health](assets/application-health.png)
 - ![System Resources](assets/system-resources.png)
 
 ## Инцидент 30.11.2026: таргет spring_actuator DOWN после перезапуска ВМ
