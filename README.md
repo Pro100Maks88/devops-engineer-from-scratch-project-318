@@ -1,6 +1,6 @@
 # Доска объявлений (Observability)
 
-[![hexlet-check](https://github.com/Pro100Maks88/devops-engineer-from-scratch-project-318/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/Pro100Maks88/devops-engineer-from-scratch-project-318/actions)
+[![hexlet-check](https://github.com/Pro100Maks88/devops-engineer-from-scratch-project-318/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/Pro100Maks88/devops-engineer-from-scratch-project-318/actions/workflows/hexlet-check.yml)
 
 Автоматизация раскатывания контейнеризированного приложения на сервер в облаке.
 
@@ -16,6 +16,7 @@
 - **Make** — интерфейс для запуска задач
 - **Yandex Cloud** — инфраструктура (ВМ, Managed PostgreSQL, Object Storage)
 - **Prometheus** — сервер наблюдаемости: сбор метрик с приложения и Node Exporter
+- **Grafana** — дашборды: HTTP-трафик, JVM, системные ресурсы
 
 ## Инфраструктура
 
@@ -24,43 +25,55 @@
 | Сервер (ВМ Yandex Cloud) | `130.193.58.173` |
 | Приложение (API, Swagger UI) | `http://130.193.58.173:8080` |
 | Health-check (через Nginx, Basic Auth) | `http://130.193.58.173/actuator/health` |
-| Метрики Prometheus (через Nginx, Basic Auth) | `http://130.193.58.173/actuator/prometheus` |
+| Метрики Prometheus (через Nginx) | `http://130.193.58.173/actuator/prometheus` |
 | PostgreSQL | `rc1d-fnumjpmf6ujptcks.mdb.yandexcloud.net:6432`, база `bulletin` |
 | Object Storage | бакет `bulletin-storage` |
 | ВМ мониторинга (Yandex Cloud) | `51.250.39.118` |
 | Prometheus UI | `http://51.250.39.118:9090` |
+| Grafana | `http://51.250.39.118:3000` |
 
 ## Обратный прокси и защита эндпоинтов
 
-Эндпоинты Actuator (`/actuator/health`, `/actuator/prometheus`) закрыты от прямого
-доступа: приложение слушает management-порт `9090` только на `127.0.0.1`, наружу он
-недоступен. Доступ организован через **Nginx** (порт 80) с Basic-аутентификацией
-(`auth_basic`), логин и пароль задаются в `ansible/.env` и разворачиваются в
-`.htpasswd` во время деплоя.
+Management-порт `9090` слушает только `127.0.0.1` и наружу недоступен. Доступ
+организован через **Nginx** (порт 80):
 
-Доступ к метрикам и health-check снаружи:
+- `location = /actuator/prometheus` — **без аутентификации**: это единственная
+  точка, которая нужна Prometheus для скрейпа. Все остальные пути actuator закрыты;
+- `location /actuator/` — весь остальной actuator (`health`, `env`, `threaddump` и
+  прочее) защищён Basic-аутентификацией (`auth_basic`), логин и пароль задаются
+  в `ansible/.env` и разворачиваются в `.htpasswd-metrics` во время деплоя.
+
+Проверка эндпоинтов снаружи:
 
 ```bash
 set -a && . ./ansible/.env && set +a
 
+# Метрики — открыты для скрейпа Prometheus
+curl -s -o /dev/null -w "%{http_code}\n" http://130.193.58.173/actuator/prometheus
+# Ожидается: 200
+
+# Health — под паролем: без него 401, с ним 200
+curl -s -o /dev/null -w "%{http_code}\n" http://130.193.58.173/actuator/health
+# Ожидается: 401
 curl -s -u "${METRICS_USER}:${METRICS_PASSWORD}" http://130.193.58.173/actuator/health
 # Ожидается: {"groups":["liveness","readiness"],"status":"UP"}
-
-curl -s -u "${METRICS_USER}:${METRICS_PASSWORD}" http://130.193.58.173/actuator/prometheus
-# Ожидается: текст в формате Prometheus exposition (# HELP ... # TYPE ...)
 ```
-Все обращения к защищённым эндпоинтам логируются Nginx в JSON-формате (/var/log/nginx/metrics_access.log): время, IP, статус, upstream и время ответа. Это удобно для разбора инцидентов и для будущего сбора логов.
+
+Все обращения к защищённым эндпоинтам логируются Nginx в JSON-формате
+(`/var/log/nginx/metrics_access.log`): время, IP, статус, upstream и время ответа.
+Это удобно для разбора инцидентов и для будущего сбора логов.
 
 Пример записи в логе:
 
 ```json
 {"time":"2026-11-25T13:36:20+00:00","remote_addr":"37.128.243.198","request":"GET /actuator/prometheus HTTP/1.1","status":200,"body_bytes_sent":21632,"upstream_addr":"127.0.0.1:9090","upstream_response_time":"0.054","http_user_agent":"curl/8.9.1"}
 ```
+
 ## Метрики для Prometheus
 
 Метрики поступают из двух источников:
 
-- **Spring Boot Actuator** (Micrometer) — эндпоинт `/actuator/prometheus` за Nginx с Basic-аутентификацией;
+- **Spring Boot Actuator** (Micrometer) — эндпоинт `/actuator/prometheus` за Nginx;
 - **node_exporter** — системные метрики ВМ (роль `node_exporter` в Ansible).
 
 Обязательные категории метрик по заданию: **CPU load, память, диски, сеть,
@@ -77,19 +90,22 @@ volumes, поэтому при пересоздании контейнера и�
 Сбор метрик организован так:
 
 - `node_exporter` (на ВМ приложения) — скрейпится по приватной подсети;
-- Spring Actuator — скрейпится через Nginx с Basic-аутентификацией,
-  management-порт 9090 наружу не открыт;
+- Spring Actuator — скрейпится через Nginx по открытому location
+  `/actuator/prometheus`; management-порт 9090 наружу не открыт,
+  весь остальной actuator закрыт Basic-аутентификацией;
 - таргеты описаны переменными Ansible (`group_vars/monitoring.yml`) и рендерятся
   в `prometheus.yml` из шаблона Jinja2 — новые экспортеры добавляются правкой
   vars, без редактирования шаблона.
 
-Пароль для скрейпа берётся из `ansible/.env` (`METRICS_USER`, `METRICS_PASSWORD`).
+Пароль для защищённых эндпоинтов берётся из `ansible/.env`
+(`METRICS_USER`, `METRICS_PASSWORD`).
 
 ### Деплой и повторный запуск
 
 ```bash
 make monitoring   # раскатка/обновление Prometheus на ВМ мониторинга
 ```
+
 ### Проверка таргетов (up == 1)
 
 ```bash
@@ -97,8 +113,9 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
   | grep -E '"job"|"health"|"lastError"'
 # Ожидается: prometheus, node_exporter, spring_actuator — все "health": "up", lastError пуст
 ```
-Или через UI: откройте `http://51.250.39.118:9090/graph`, выполните запрос `up` —
-для всех таргетов значение должно быть `1`.
+
+Или через UI: откройте `http://51.250.39.118:9090/targets` — все три таргета
+(`prometheus`, `node_exporter`, `spring_actuator`) должны быть в статусе **UP**.
 
 ### Метрики приложения (Spring Boot / Micrometer)
 
@@ -132,11 +149,64 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
 
 1. node_exporter слушает `9100` на `127.0.0.1`.
 2. Prometheus на отдельной ВМ `51.250.39.118` (группа `monitoring`) скрейпит:
-   - `http://130.193.58.173/actuator/prometheus` — через Nginx с Basic-аутентификацией;
+   - `http://130.193.58.173/actuator/prometheus` — через Nginx;
    - `10.130.0.15:9100/metrics` — по приватной подсети.
 3. Конфиг рендерится Ansible из шаблона `prometheus.yml.j2`; правила алертинга
    подключены через `rule_files` (`alert_rules.yml` в репозитории), наполнение
    правил — на следующих этапах.
+
+## Grafana
+
+На ВМ мониторинга развёрнута **Grafana** (порт 3000) — визуализация метрик Prometheus.
+Создано три дашборда:
+
+1. **HTTP Metrics** — RPS по кодам ответов, средняя латентность, P95, ошибки 5xx
+   (источник — `http_server_requests_seconds_*`);
+2. **Application Health** — JVM heap, живые потоки, GC-паузы, uptime
+   (источник — `jvm_*`, `process_uptime_seconds`);
+3. **System Resources** — CPU, память, диск, сеть (источник — `node_exporter`).
+
+## Нагрузочное тестирование
+
+Тест: серия последовательных запросов `GET /api/bulletins` (суммарно более 1500
+запросов через curl). На дашборде HTTP Metrics зафиксирован стабильный рост RPS
+до ~5 req/s без ошибок.
+
+| Метрика | Значение |
+| :--- | :--- |
+| RPS в пик | ~5 |
+| Средняя латентность (200) | ~4.6 мс |
+| P95 (200) | ~10–12 мс |
+| Ошибки 5xx | 0 |
+
+Воспроизвести нагрузку можно так:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://130.193.58.173:8080/api/bulletins
+# Ожидается: 200
+
+for i in {1..100}; do curl -s -o /dev/null http://130.193.58.173:8080/api/bulletins; done
+```
+
+## Скриншоты дашбордов
+
+- ![HTTP Metrics](assets/http-metrics.png)
+- ![Application Health](assets/app-health.png)
+- ![System Resources](assets/system-resources.png)
+
+## Инцидент 30.11.2026: таргет spring_actuator DOWN после перезапуска ВМ
+
+После перезапуска ВМ приложения Nginx поднялся с прежней конфигурацией, в которой
+Basic-аутентификация действовала на весь `/actuator/` — Prometheus стал получать
+401, таргет `spring_actuator` упал.
+
+Диагностика: `journalctl -u nginx` (момент рестарта), проверка management-порта
+(`curl http://127.0.0.1:9090/actuator/prometheus` → 200), локализация места
+разрыва (ответ 401 отдавал Nginx, а не приложение).
+
+Исправление: в `metrics.conf` выделен отдельный location для
+`/actuator/prometheus` без аутентификации; остальной actuator остался под паролем.
+После `nginx -t && systemctl reload nginx` все три таргета вернулись в статус UP.
 
 ## Где лежат плейбуки
 
@@ -152,6 +222,7 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
 git clone https://github.com/Pro100Maks88/devops-engineer-from-scratch-project-318.git
 cd devops-engineer-from-scratch-project-318
 ```
+
 Перед запуском необходимо подготовить файл с секретами:
 
 ```bash
@@ -185,23 +256,6 @@ curl http://130.193.58.173:8080/api/bulletins
 
 curl http://130.193.58.173:8080/swagger-ui/index.html
 # Ожидается страница Swagger UI
-```
-
-## Проверка management-порта локально (на сервере)
-
-Management-порт 9090 слушает только 127.0.0.1, поэтому проверка выполняется внутри ВМ:
-
-```bash
-ssh golovinmd@130.193.58.173
-
-curl -s http://127.0.0.1:9090/actuator/prometheus | head
-# Ожидается: текст в формате Prometheus exposition (# HELP ... # TYPE ...)
-
-curl -s http://127.0.0.1:9090/actuator/health
-# Ожидается: {"groups":["liveness","readiness"],"status":"UP"}
-
-curl -s http://127.0.0.1:9100/metrics | head
-# Ожидается: системные метрики node_exporter
 ```
 
 Swagger UI доступен по адресу: http://130.193.58.173:8080/swagger-ui/index.html

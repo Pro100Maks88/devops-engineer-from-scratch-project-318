@@ -56,3 +56,63 @@
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time={{ prometheus_retention }}
+
+# --- Grafana ---
+- name: Create Grafana directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "472"
+    group: "472"
+    mode: "0755"
+  loop:
+    - "{{ grafana_data_dir }}"
+    - "{{ grafana_provisioning_dir }}/datasources"
+    - "{{ grafana_provisioning_dir }}/dashboards"
+    - "{{ grafana_dashboards_dir }}"
+
+- name: Render Grafana datasource provisioning files
+  ansible.builtin.template:
+    src: "grafana/{{ item.src }}.yml.j2"
+    dest: "{{ grafana_provisioning_dir }}/datasources/{{ item.dest }}.yml"
+    mode: "0644"
+  loop:
+    - { src: "datasource_prometheus", dest: "datasource_prometheus" }
+    - { src: "datasource_loki", dest: "datasource_loki" }
+  notify: Restart grafana
+
+- name: Copy Grafana dashboard provisioning config
+  ansible.builtin.copy:
+    src: grafana/dashboards_provider.yml
+    dest: "{{ grafana_provisioning_dir }}/dashboards/provider.yml"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Copy Grafana dashboards
+  ansible.builtin.copy:
+    src: "grafana/dashboards/{{ item }}"
+    dest: "{{ grafana_dashboards_dir }}/{{ item }}"
+    mode: "0644"
+  loop:
+    - system-resources.json
+    - app-health.json
+    - http-metrics.json
+  notify: Restart grafana
+
+- name: Run grafana container
+  community.docker.docker_container:
+    name: "{{ grafana_container_name }}"
+    image: "{{ grafana_image }}"
+    restart_policy: unless-stopped
+    network_mode: monitoring
+    ports:
+      - "{{ grafana_port }}:3000"
+    env:
+      GF_SECURITY_ADMIN_USER: "{{ lookup('env', 'GRAFANA_ADMIN_USER') | default('admin') }}"
+      GF_SECURITY_ADMIN_PASSWORD: "{{ lookup('env', 'GRAFANA_ADMIN_PASSWORD') }}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - "{{ grafana_data_dir }}:/var/lib/grafana"
+      - "{{ grafana_provisioning_dir }}/datasources:/etc/grafana/provisioning/datasources:ro"
+      - "{{ grafana_provisioning_dir }}/dashboards:/etc/grafana/provisioning/dashboards:ro"
+      - "{{ grafana_dashboards_dir }}:/var/lib/grafana/dashboards:ro"

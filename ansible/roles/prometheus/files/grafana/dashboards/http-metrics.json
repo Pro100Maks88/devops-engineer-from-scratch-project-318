@@ -1,0 +1,82 @@
+{
+  "title": "HTTP Metrics",
+  "uid": "http-metrics",
+  "tags": ["provisioned"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": "Prometheus",
+        "query": "label_values(http_server_requests_seconds_count, instance)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "selected": true,
+          "text": ["All"],
+          "value": ["$__all"]
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "Requests per Second (RPS)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "rate(http_server_requests_seconds_count{application=\"bulletins\", service=\"java-app\", job=\"spring_actuator\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "unit": "rps"
+    },
+    {
+      "title": "Average Latency (ms)",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "(rate(http_server_requests_seconds_sum{application=\"bulletins\", service=\"java-app\", job=\"spring_actuator\", instance=~\"$instance\"}[5m]) / rate(http_server_requests_seconds_count{application=\"bulletins\", service=\"java-app\", job=\"spring_actuator\", instance=~\"$instance\"}[5m])) * 1000",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "unit": "milliseconds"
+    },
+    {
+      "title": "5xx Errors per Second",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "rate(http_server_requests_seconds_count{application=\"bulletins\", service=\"java-app\", job=\"spring_actuator\", instance=~\"$instance\", status=~\"5..\"}[5m]) or on() vector(0)",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "unit": "rps"
+    },
+    {
+      "title": "Latency P95 (ms)",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, status) (rate(http_server_requests_seconds_bucket{application=\"bulletins\", service=\"java-app\", job=\"spring_actuator\", instance=~\"$instance\"}[5m]))) * 1000",
+          "legendFormat": "{{status}} p95"
+        }
+      ],
+      "unit": "milliseconds"
+    }
+  ]
+}
+

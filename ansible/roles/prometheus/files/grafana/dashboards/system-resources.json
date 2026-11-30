@@ -1,0 +1,86 @@
+{
+  "title": "System Resources",
+  "uid": "system-resources",
+  "tags": ["provisioned"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": "Prometheus",
+        "query": "label_values(node_uname_info, instance)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "selected": true,
+          "text": ["All"],
+          "value": ["$__all"]
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "CPU Usage (node_exporter)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "100 - (avg by (instance) (irate(node_cpu_seconds_total{mode=\"idle\", job=\"node_exporter\", instance=~\"$instance\"}[5m])) * 100)",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "unit": "percent"
+    },
+    {
+      "title": "Memory Usage (node_exporter)",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "((node_memory_MemTotal_bytes{instance=~\"$instance\"} - node_memory_MemAvailable_bytes{instance=~\"$instance\"}) / node_memory_MemTotal_bytes{instance=~\"$instance\"}) * 100",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "unit": "percent"
+    },
+    {
+      "title": "Disk Usage (root partition)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "(node_filesystem_size_bytes{mountpoint=\"/\", job=\"node_exporter\", instance=~\"$instance\"} - node_filesystem_free_bytes{mountpoint=\"/\", job=\"node_exporter\", instance=~\"$instance\"}) / node_filesystem_size_bytes{mountpoint=\"/\", job=\"node_exporter\", instance=~\"$instance\"} * 100",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "unit": "percent"
+    },
+    {
+      "title": "Network Traffic (bytes/s)",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "irate(node_network_receive_bytes_total{job=\"node_exporter\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{instance}} (rx)"
+        },
+        {
+          "expr": "irate(node_network_transmit_bytes_total{job=\"node_exporter\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{instance}} (tx)"
+        }
+      ],
+      "unit": "bytes"
+    }
+  ]
+}

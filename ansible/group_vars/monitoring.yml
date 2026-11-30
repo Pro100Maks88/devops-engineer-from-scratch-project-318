@@ -1,9 +1,11 @@
+# ansible/group_vars/monitoring.yml
+
+# --- Prometheus ---
 prometheus_retention: "7d"
 prometheus_scrape_interval: "15s"
 prometheus_image: "prom/prometheus:v2.53.0"
 
 app_internal_ip: "10.130.0.15"
-
 metrics_nginx_port: 80
 
 prometheus_targets:
@@ -24,3 +26,12 @@ prometheus_targets:
       host: "app"
       env: "prod"
       service: "java-app"
+
+# --- Grafana ---
+grafana_image: "grafana/grafana-oss:11.3.0"
+grafana_container_name: "grafana"
+grafana_port_host: 3000
+
+# Datasources: Prometheus в той же docker-сети, поэтому адресуем по имени контейнера
+grafana_prometheus_url: "http://prometheus:9090"
+grafana_loki_url: "http://loki:3100"
