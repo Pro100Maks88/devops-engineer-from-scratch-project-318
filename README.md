@@ -16,7 +16,7 @@
 - **Make** — интерфейс для запуска задач
 - **Yandex Cloud** — инфраструктура (ВМ, Managed PostgreSQL, Object Storage)
 - **Prometheus** — сервер наблюдаемости: сбор метрик с приложения и Node Exporter
-- **Grafana** — дашборды: HTTP-трафик, JVM, системные ресурсы
+- **Grafana** — дашборды (HTTP-трафик, JVM, системные ресурсы) и алертинг с email-уведомлениями
 
 ## Инфраструктура
 
@@ -152,8 +152,7 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
    - `http://130.193.58.173/actuator/prometheus` — через Nginx;
    - `10.130.0.15:9100/metrics` — по приватной подсети.
 3. Конфиг рендерится Ansible из шаблона `prometheus.yml.j2`; правила алертинга
-   подключены через `rule_files` (`alert_rules.yml` в репозитории), наполнение
-   правил — на следующих этапах.
+   подключены через `rule_files` (`alert_rules.yml` в репозитории).
 
 ## Grafana
 
@@ -165,6 +164,71 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
 2. **Application Health** — JVM heap, живые потоки, GC-паузы, uptime
    (источник — `jvm_*`, `process_uptime_seconds`);
 3. **System Resources** — CPU, память, диск, сеть (источник — `node_exporter`).
+
+## Алертинг и уведомления
+
+Настроены пять alert-правил Grafana, покрывающих обязательные сценарии задания.
+Все правила и контакт-поинты созданы через **provisioning** (YAML-файлы), а не
+через UI — это гарантирует воспроизводимость стенда при повторном деплое.
+
+Файлы провижининга:
+
+```
+ansible/roles/prometheus/files/grafana/provisioning/alerting/
+├── rules.yml    # alert-правила (группы application-health и system-resources)
+├── smtp.yml     # Contact point email-alerts (SMTP Яндекс Почты)
+└── policies.yml # Notification policies: маршрутизация алертов на email-alerts
+```
+
+### Настроенные правила
+
+| Правило | Триггер | Порог / for | Severity |
+| :--- | :--- | :--- | :--- |
+| **ContainerDown** | `absent(up{job="spring_actuator"})` | > 0, for 1 мин | critical |
+| **High5xxErrors** | `sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))` | > 0, for 2 мин | critical |
+| **DiskSpaceLow** | Заполнение корневого раздела `/` | > 85%, for 5 мин | warning |
+| **HighCPUUsage** | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100` | > 90%, for 5 мин | warning |
+| **MetricsMissing** | `up{job=~"spring_actuator\|node_exporter"} == 0` | for 5 мин | critical |
+
+Значения `for` подобраны так, чтобы короткие всплески (единичные ошибки, кратковременные
+пики CPU) не порождали ложных срабатываний, но реальная деградация фиксировалась быстро.
+
+### Канал уведомлений
+
+- **Тип:** Email (SMTP), сервис — Яндекс Почта.
+- **Contact Point:** `email-alerts`, настроен через provisioning (`smtp.yml`).
+- **Конфигурация:** переменные `GF_SMTP_*` берутся из файла `ansible/.env` —
+  он не попадает в репозиторий (см. `.gitignore`), для доступа используется
+  **пароль приложения**, а не основной пароль почты.
+- **Проверка доставки:** письма реально доходят (скриншот ниже), при отсутствии
+  письма стоит проверить папку «Спам».
+
+### Как проверить работу алертинга (инструкция для проверяющего)
+
+1. **Статус правил.** Откройте `http://51.250.39.118:3000/alerting/list` —
+   все правила загружены из provisioning (статус «Provisioned»). На скриншоте
+   `grafana-alert-rules-firing.png` видно правило в состоянии **Firing**:
+   на момент съёмки контейнер приложения был остановлен, и `ContainerDown`
+   корректно перешёл в Firing после 1 минуты (`for: 1m`).
+
+2. **Ручная проверка доставки.** Самый быстрый способ убедиться, что почта работает:
+   в Grafana откройте **Alerting → Contact points → email-alerts → Test** —
+   придёт тестовое письмо.
+
+3. **Полный цикл срабатывания.** Чтобы повторить демонстрацию:
+
+   ```bash
+   # остановить контейнер приложения (на ВМ 130.193.58.173)
+   docker stop <имя-контейнера-приложения>
+   # через 1 минуту ContainerDown перейдёт в Firing, Grafana отправит письмо
+   # на maksim.golovin1@yandex.ru (проверьте и папку «Спам»)
+
+   # вернуть сервис
+   docker start <имя-контейнера-приложения>
+   ```
+
+   При остановленном приложении также срабатывает правило `MetricsMissing`
+   (`up == 0` для таргета `spring_actuator`).
 
 ## Нагрузочное тестирование
 
@@ -188,11 +252,24 @@ curl -s -o /dev/null -w "%{http_code}\n" http://130.193.58.173:8080/api/bulletin
 for i in {1..100}; do curl -s -o /dev/null http://130.193.58.173:8080/api/bulletins; done
 ```
 
-## Скриншоты дашбордов
+## Скриншоты
 
-- ![HTTP Metrics](assets/http-metrics.png)
-- ![Application Health](assets/application-health.png)
-- ![System Resources](assets/system-resources.png)
+### Дашборды метрик
+
+- ![HTTP Metrics](assets/http-metrics.png) — RPS по кодам ответов (видны пики
+  после генерации трафика), средняя латентность и P95; адресная строка
+  подтверждает работу Grafana на ВМ мониторинга (`51.250.39.118:3000`);
+- ![Application Health](assets/application-health.png) — JVM heap, живые потоки,
+  GC-паузы и uptime приложения;
+- ![System Resources](assets/system-resources.png) — CPU, память, диск и сетевой
+  трафик ВМ приложения (node_exporter).
+
+### Алертинг
+
+- ![Alert rules Firing](assets/grafana-alert-rules-firing.png) — список alert-правил
+  в Grafana: правило в состоянии **Firing** после остановки контейнера приложения;
+- ![Email notification](assets/grafana-email-notification.png) — письмо-уведомление
+  Grafana, реально доставленное на почту (подтверждение работы SMTP-канала).
 
 ## Инцидент 30.11.2026: таргет spring_actuator DOWN после перезапуска ВМ
 
@@ -231,7 +308,8 @@ cp ansible/.env.example ansible/.env
 
 (Если файла .env.example нет, создайте ansible/.env вручную и пропишите в нём переменные согласно документации проекта.)
 
-Заполните ansible/.env данными вашего окружения (IP, пользователь, пароли).
+Заполните ansible/.env данными вашего окружения (IP, пользователь, пароли,
+`GF_SMTP_*` — настройки почты для алертинга).
 
 ## Команды запуска
 
@@ -243,7 +321,7 @@ make status      # Проверка состояния контейнера на
 make logs        # Просмотр логов приложения
 make health      # Проверка работоспособности сервиса (curl к /actuator/health)
 make metrics     # Проверка экспорта метрик Prometheus (curl к /actuator/prometheus)
-make monitoring  # Деплой Prometheus на ВМ мониторинга
+make monitoring  # Деплой Prometheus и Grafana (включая provisioning алертинга) на ВМ мониторинга
 ```
 
 ## Примеры проверки работы
