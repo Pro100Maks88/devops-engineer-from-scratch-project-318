@@ -69,6 +69,7 @@
     - "{{ grafana_data_dir }}"
     - "{{ grafana_provisioning_dir }}/datasources"
     - "{{ grafana_provisioning_dir }}/dashboards"
+    - "{{ grafana_provisioning_dir }}/alerting"
     - "{{ grafana_dashboards_dir }}"
 
 - name: Render Grafana datasource provisioning files
@@ -99,6 +100,17 @@
     - http-metrics.json
   notify: Restart grafana
 
+- name: Copy Grafana alerting provisioning files
+  ansible.builtin.copy:
+    src: "grafana/provisioning/alerting/{{ item }}"
+    dest: "{{ grafana_provisioning_dir }}/alerting/{{ item }}"
+    mode: "0644"
+  loop:
+    - smtp.yml
+    - policies.yml
+    - rules.yml
+  notify: Restart grafana
+
 - name: Run grafana container
   community.docker.docker_container:
     name: "{{ grafana_container_name }}"
@@ -111,8 +123,14 @@
       GF_SECURITY_ADMIN_USER: "{{ lookup('env', 'GRAFANA_ADMIN_USER') | default('admin') }}"
       GF_SECURITY_ADMIN_PASSWORD: "{{ lookup('env', 'GRAFANA_ADMIN_PASSWORD') }}"
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: "smtp.yandex.ru:587"
+      GF_SMTP_USER: "{{ lookup('env', 'SMTP_USER') }}"
+      GF_SMTP_PASSWORD: "{{ lookup('env', 'SMTP_PASSWORD') }}"
+      GF_SMTP_FROM_ADDRESS: "{{ lookup('env', 'SMTP_FROM_ADDRESS') }}"
     volumes:
       - "{{ grafana_data_dir }}:/var/lib/grafana"
       - "{{ grafana_provisioning_dir }}/datasources:/etc/grafana/provisioning/datasources:ro"
       - "{{ grafana_provisioning_dir }}/dashboards:/etc/grafana/provisioning/dashboards:ro"
+      - "{{ grafana_provisioning_dir }}/alerting:/etc/grafana/provisioning/alerting:ro"
       - "{{ grafana_dashboards_dir }}:/var/lib/grafana/dashboards:ro"
