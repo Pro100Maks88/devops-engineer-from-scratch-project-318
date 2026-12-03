@@ -15,8 +15,8 @@
 - **Nginx** — обратный прокси, Basic-аутентификация, JSON-логи
 - **Make** — интерфейс для запуска задач
 - **Yandex Cloud** — инфраструктура (ВМ, Managed PostgreSQL, Object Storage)
-- **Prometheus** — сервер наблюдаемости: сбор метрик с приложения и Node Exporter
-- **Grafana** — дашборды (HTTP-трафик, JVM, системные ресурсы) и алертинг с email-уведомлениями
+- **Prometheus** — сервер наблюдаемости: сбор метрик с приложения, Node Exporter и Nginx Exporter
+- **Grafana** — дашборды (HTTP-трафик, JVM, системные ресурсы, Nginx) и алертинг с email-уведомлениями
 
 ## Инфраструктура
 
@@ -71,10 +71,12 @@ curl -s -u "${METRICS_USER}:${METRICS_PASSWORD}" http://130.193.58.173/actuator/
 
 ## Метрики для Prometheus
 
-Метрики поступают из двух источников:
+Метрики поступают из трёх источников:
 
 - **Spring Boot Actuator** (Micrometer) — эндпоинт `/actuator/prometheus` за Nginx;
-- **node_exporter** — системные метрики ВМ (роль `node_exporter` в Ansible).
+- **node_exporter** — системные метрики ВМ (роль `node_exporter` в Ansible);
+- **nginx-prometheus-exporter** — метрики Nginx (роль `nginx-exporter` в Ansible),
+  см. раздел [Nginx Prometheus Exporter](#nginx-prometheus-exporter).
 
 Обязательные категории метрик по заданию: **CPU load, память, диски, сеть,
 процессы, системные сервисы** — они покрыты метриками `node_exporter` ниже;
@@ -93,6 +95,7 @@ volumes, поэтому при пересоздании контейнера и�
 - Spring Actuator — скрейпится через Nginx по открытому location
   `/actuator/prometheus`; management-порт 9090 наружу не открыт,
   весь остальной actuator закрыт Basic-аутентификацией;
+- `nginx-exporter` (на ВМ приложения) — скрейпится по приватной подсети на порту 9113;
 - таргеты описаны переменными Ansible (`group_vars/monitoring.yml`) и рендерятся
   в `prometheus.yml` из шаблона Jinja2 — новые экспортеры добавляются правкой
   vars, без редактирования шаблона.
@@ -103,7 +106,7 @@ volumes, поэтому при пересоздании контейнера и�
 ### Деплой и повторный запуск
 
 ```bash
-make monitoring   # раскатка/обновление Prometheus на ВМ мониторинга
+make monitoring   # раскатка/обновление Prometheus и Grafana на ВМ мониторинга
 ```
 
 ### Проверка таргетов (up == 1)
@@ -111,11 +114,11 @@ make monitoring   # раскатка/обновление Prometheus на ВМ �
 ```bash
 curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
   | grep -E '"job"|"health"|"lastError"'
-# Ожидается: prometheus, node_exporter, spring_actuator — все "health": "up", lastError пуст
+# Ожидается: prometheus, node_exporter, spring_actuator, nginx — все "health": "up", lastError пуст
 ```
 
-Или через UI: откройте `http://51.250.39.118:9090/targets` — все три таргета
-(`prometheus`, `node_exporter`, `spring_actuator`) должны быть в статусе **UP**.
+Или через UI: откройте `http://51.250.39.118:9090/targets` — все четыре таргета
+(`prometheus`, `node_exporter`, `spring_actuator`, `nginx`) должны быть в статусе **UP**.
 
 ### Метрики приложения (Spring Boot / Micrometer)
 
@@ -145,25 +148,111 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
 | `node_procs_blocked` | Gauge | Число заблокированных процессов (ожидают I/O) | Рост — узкое место в диске или сети, синхрон с `iowait` |
 | `node_systemd_unit_state` | Gauge | Состояние systemd-юнитов (тег `name`, 1 = active) | Падение нужного юнита (`nginx`, `docker`, `node_exporter`) — мгновенный сигнал о сбое сервиса |
 
+### Метрики Nginx (nginx-prometheus-exporter)
+
+| Метрика | Тип | Описание | Зачем отслеживать |
+| :--- | :--- | :--- | :--- |
+| `nginx_up` | Gauge | Успешность последнего скрейпа (1 = ок) | Доступность Nginx для мониторинга |
+| `nginx_connections_active` | Gauge | Активные клиентские соединения | Общая нагрузка на прокси |
+| `nginx_connections_reading` | Gauge | Соединения, где Nginx читает заголовок запроса | Рост — запросы «застревают» на входе |
+| `nginx_connections_writing` | Gauge | Соединения, где Nginx пишет ответ клиенту | Рост — клиенты медленно забирают ответ |
+| `nginx_connections_waiting` | Gauge | Простаивающие keepalive-соединения | Норма в диапазоне keepalive-настроек |
+| `nginx_connections_accepted` | Counter | Принятые соединения | Динамика подключений |
+| `nginx_connections_handled` | Counter | Обработанные соединения | Расхождение с accepted — очередь соединений |
+| `nginx_http_requests_total` | Counter | Всего HTTP-запросов | RPS через `rate(...)` на дашборде |
+
+**Ограничение по кодам ответов и latency:** в открытой версии Nginx метрики
+экспортера не содержат разбивку по кодам (1xx–5xx) и время обработки запроса —
+это ограничение сборки (такие данные доступны только в NGINX Plus через его API).
+Коды ответов и latency в этом проекте приходят из метрик приложения
+(Micrometer, см. раздел «Метрики приложения»); их также можно извлечь из
+access-логов Nginx через Loki.
+
 ### Порядок сбора
 
 1. node_exporter слушает `9100` на `127.0.0.1`.
-2. Prometheus на отдельной ВМ `51.250.39.118` (группа `monitoring`) скрейпит:
+2. nginx-exporter слушает `9113` (привязка к приватной подсети, см. ниже).
+3. Prometheus на отдельной ВМ `51.250.39.118` (группа `monitoring`) скрейпит:
    - `http://130.193.58.173/actuator/prometheus` — через Nginx;
-   - `10.130.0.15:9100/metrics` — по приватной подсети.
-3. Конфиг рендерится Ansible из шаблона `prometheus.yml.j2`; правила алертинга
+   - `10.130.0.15:9100/metrics` — по приватной подсети (node_exporter);
+   - `10.130.0.15:9113/metrics` — по приватной подсети (nginx-exporter).
+4. Конфиг рендерится Ansible из шаблона `prometheus.yml.j2`; правила алертинга
    подключены через `rule_files` (`alert_rules.yml` в репозитории).
+
+## Nginx Prometheus Exporter
+
+Reverse proxy — ключевой компонент цепочки, поэтому метрики Nginx собираются
+отдельно через **nginx-prometheus-exporter** (v1.4.2) и включены в общий стек.
+
+### Как устроено
+
+- Nginx на ВМ приложения отдаёт страницу **stub_status** на отдельном location —
+  **только на loopback `127.0.0.1:8081`** (`allow 127.0.0.1; deny all;`).
+  Снаружи endpoint недоступен в принципе: серверу мониторинга внешний доступ к
+  stub_status не нужен, экспортер читает его локально на той же ВМ. Это более
+  строгая альтернатива allowlist-у по IP из задания.
+- Экспортер установлен ролью `nginx-exporter` (бинарь `/usr/local/bin/nginx-prometheus-exporter`
+  + systemd-юнит `nginx-exporter.service`). Сервис запускается от отдельного
+  пользователя и обеспечен автоперезапуском средствами systemd
+  (`Restart=always`), статус — `enabled`, т.е. переживает ребут ВМ.
+- Экспортер читает `http://127.0.0.1:8081/stub_status` и отдаёт метрики на
+  порту `9113` (приватная подсеть).
+- Prometheus (ВМ `observability2`) опрашивает таргет `job="nginx"`.
+- Дашборд «Nginx Monitoring» провизионируется из репозитория вместе с остальными:
+  `ansible/roles/prometheus/files/grafana/dashboards/nginx-monitoring.json`.
+
+### Что показывает дашборд
+
+Дашборд **«Nginx Monitoring»** в Grafana (рядом с HTTP Metrics, Application Health
+и System Resources):
+
+- **Nginx Status** — доступность (`nginx_up`);
+- **Nginx Active Connections** — активные соединения (`nginx_connections_active`);
+- **Nginx Connections State** — reading / writing / waiting;
+- **Nginx RPS** — `rate(nginx_http_requests_total[1m])`.
+
+Панели с кодами ответов и латентностью находятся на дашборде HTTP Metrics —
+они строятся на метриках приложения, а не на метриках Nginx (почему — см.
+ограничение в разделе «Метрики Nginx»).
+
+### Проверка
+
+На ВМ приложения (`observability`):
+
+```bash
+curl -s http://127.0.0.1:8081/stub_status
+# Ожидается:
+# Active connections: N
+# server accepts handled requests
+#  X X Y
+# Reading: N Writing: N Waiting: N
+
+# Метрики экспортера
+curl -s http://localhost:9113/metrics | grep nginx_
+# Ожидается: nginx_up 1, nginx_connections_*, nginx_http_requests_total
+
+# Статус сервиса
+systemctl status nginx-exporter.service
+# Ожидается: active (running), enabled
+```
+
+Ссылка на дашборд: `http://51.250.39.118:3000` → Dashboards → **Nginx Monitoring**.
 
 ## Grafana
 
 На ВМ мониторинга развёрнута **Grafana** (порт 3000) — визуализация метрик Prometheus.
-Создано три дашборда:
+Создано четыре дашборда:
 
 1. **HTTP Metrics** — RPS по кодам ответов, средняя латентность, P95, ошибки 5xx
    (источник — `http_server_requests_seconds_*`);
 2. **Application Health** — JVM heap, живые потоки, GC-паузы, uptime
    (источник — `jvm_*`, `process_uptime_seconds`);
-3. **System Resources** — CPU, память, диск, сеть (источник — `node_exporter`).
+3. **System Resources** — CPU, память, диск, сеть (источник — `node_exporter`);
+4. **Nginx Monitoring** — доступность Nginx, активные соединения,
+   reading/writing/waiting и RPS (источник — `nginx_*` через nginx-prometheus-exporter).
+
+Все дашборды провизионируются из репозитория
+(`ansible/roles/prometheus/files/grafana/dashboards/*.json`).
 
 ## Алертинг и уведомления
 
@@ -290,6 +379,7 @@ Basic-аутентификация действовала на весь `/actuat
 Плейбуки Ansible расположены в директории `ansible/`:
 
 - `ansible/deploy.yml` — основной плейбук для подготовки сервера и деплоя приложения;
+- `ansible/monitoring.yml` — деплой стека наблюдаемости (Prometheus, Grafana) на ВМ мониторинга;
 - `ansible/inventory.ini` — инвентарь (список хостов) для Ansible;
 - `ansible/.env` — переменные окружения (секреты), не попадают в репозиторий (см. `.gitignore`).
 
