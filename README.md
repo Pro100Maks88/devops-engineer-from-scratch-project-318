@@ -352,6 +352,8 @@ for i in {1..100}; do curl -s -o /dev/null http://130.193.58.173:8080/api/bullet
   GC-паузы и uptime приложения;
 - ![System Resources](assets/system-resources.png) — CPU, память, диск и сетевой
   трафик ВМ приложения (node_exporter).
+- ![Nginx Monitoring](assets/nginx-monitoring.png) — дашборд метрик Nginx: статус (`nginx_up`), активные соединения, reading/writing/waiting и RPS (`rate(nginx_http_requests_total[1m])`); провизионируется из репозитория.
+
 
 ### Алертинг
 
