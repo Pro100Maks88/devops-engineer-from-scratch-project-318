@@ -6,5 +6,5 @@ contactPoints:
       - uid: email-alerts
         type: email
         settings:
-          addresses: ${GF_SMTP_FROM_ADDRESS}
+          addresses: tvoja.pochta@example.com
         disableResolveMessage: false

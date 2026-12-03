@@ -1,0 +1,20 @@
+[Unit]
+Description=nginx-prometheus-exporter
+After=network.target nginx.service
+Wants=nginx.service
+
+[Service]
+Type=simple
+User={{ nginx_exporter_user }}
+Group={{ nginx_exporter_user }}
+ExecStart=/usr/local/bin/nginx-prometheus-exporter \
+  --nginx.scrape-uri={{ nginx_stub_status_uri }} \
+  --web.listen-address={{ nginx_exporter_listen_address }}
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

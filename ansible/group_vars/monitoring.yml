@@ -7,6 +7,7 @@ prometheus_image: "prom/prometheus:v2.53.0"
 
 app_internal_ip: "10.130.0.15"
 metrics_nginx_port: 80
+nginx_exporter_port: 9113
 
 prometheus_targets:
   - job_name: "node_exporter"
@@ -26,6 +27,13 @@ prometheus_targets:
       host: "app"
       env: "prod"
       service: "java-app"
+  - job_name: "nginx"
+    targets:
+      - "{{ app_internal_ip }}:{{ nginx_exporter_port }}"
+    labels:
+      host: "app"
+      env: "prod"
+      service: "nginx"
 
 # --- Grafana ---
 grafana_image: "grafana/grafana-oss:11.3.0"

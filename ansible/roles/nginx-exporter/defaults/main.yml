@@ -1,0 +1,4 @@
+nginx_exporter_version: "1.4.2"
+nginx_exporter_user: nginx_exporter
+nginx_exporter_listen_address: ":9113"
+nginx_stub_status_uri: "http://127.0.0.1:8081/stub_status"

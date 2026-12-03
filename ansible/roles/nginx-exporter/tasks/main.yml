@@ -1,0 +1,47 @@
+---
+- name: Create system user for nginx-exporter
+  ansible.builtin.user:
+    name: "{{ nginx_exporter_user }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Download nginx-prometheus-exporter
+  ansible.builtin.get_url:
+    url: "https://github.com/nginxinc/nginx-prometheus-exporter/releases/download/v{{ nginx_exporter_version }}/nginx-prometheus-exporter_{{ nginx_exporter_version }}_linux_amd64.tar.gz"
+    dest: /tmp/nginx-prometheus-exporter.tar.gz
+    mode: "0644"
+  register: download_result
+  until: download_result is succeeded
+  retries: 3
+  delay: 5
+
+- name: Unpack exporter binary
+  ansible.builtin.unarchive:
+    src: /tmp/nginx-prometheus-exporter.tar.gz
+    dest: /tmp
+    remote_src: true
+
+- name: Install exporter binary
+  ansible.builtin.copy:
+    src: /tmp/nginx-prometheus-exporter
+    dest: /usr/local/bin/nginx-prometheus-exporter
+    mode: "0755"
+    remote_src: true
+  notify: Restart nginx-exporter
+
+- name: Install systemd unit
+  ansible.builtin.template:
+    src: nginx-exporter.service.j2
+    dest: /etc/systemd/system/nginx-exporter.service
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart nginx-exporter
+
+- name: Ensure nginx-exporter is enabled and running
+  ansible.builtin.systemd:
+    name: nginx-exporter
+    state: started
+    enabled: true
+    daemon_reload: true

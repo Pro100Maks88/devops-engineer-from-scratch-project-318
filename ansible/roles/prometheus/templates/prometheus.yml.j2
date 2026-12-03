@@ -27,4 +27,4 @@ scrape_configs:
         labels: {{ job.labels | tojson }}
 {% endfor %}
 
-# Сюда позже добавятся nginx_exporter и loki
+# node_exporter, nginx_exporter и loki добавляются через prometheus_targets в group_vars/monitoring.yml

@@ -98,6 +98,7 @@
     - system-resources.json
     - app-health.json
     - http-metrics.json
+    - nginx-monitoring.json
   notify: Restart grafana
 
 - name: Copy Grafana alerting provisioning files

@@ -25,4 +25,6 @@ node-metrics:
 monitoring:
 	cd $(ANSIBLE_DIR) && set -a && . ./.env && ansible-playbook -i inventory.ini monitoring.yml
 
+nginx-status:
+	cd \$(ANSIBLE_DIR) && set -a && . ./.env && curl -s -u $${METRICS_USER:-admin}:$${METRICS_PASSWORD} http://130.193.58.173/actuator/prometheus | grep 'nginx_up{' | head -1
 

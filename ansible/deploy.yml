@@ -12,6 +12,7 @@
   roles:
     - node_exporter
     - nginx
+    - nginx-exporter
 
   tasks:
 
