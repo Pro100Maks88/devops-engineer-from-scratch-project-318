@@ -1,0 +1,8 @@
+promtail_version: "3.1.1"
+loki_url: "http://10.130.0.19:3100"
+promtail_dir: /opt/promtail
+app_container_name: bulletins-container
+
+env_name: prod
+host_name: observability
+app_name: bulletins

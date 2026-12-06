@@ -1,0 +1,34 @@
+---
+- name: Create Promtail directory
+  become: true
+  file:
+    path: "{{ promtail_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render Promtail config
+  become: true
+  template:
+    src: promtail-config.yml.j2
+    dest: "{{ promtail_dir }}/config.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart promtail
+
+- name: Run Promtail container
+  become: true
+  community.docker.docker_container:
+    name: promtail
+    image: "grafana/promtail:{{ promtail_version }}"
+    restart_policy: unless-stopped
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - "{{ promtail_dir }}/config.yml:/etc/promtail/config.yml:ro"
+      - /var/log/nginx:/var/log/nginx:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - promtail-positions:/var/lib/promtail
+

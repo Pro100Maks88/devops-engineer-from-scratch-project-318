@@ -1,0 +1,37 @@
+- name: Create Loki directories
+  become: true
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "10001"
+    group: "10001"
+    mode: "0755"
+  loop:
+    - "{{ loki_dir }}"
+    - "{{ loki_dir }}/data"
+
+
+- name: Render Loki config
+  become: true
+  template:
+    src: loki-config.yml.j2
+    dest: "{{ loki_dir }}/config.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart loki
+
+- name: Run Loki container
+  become: true
+  community.docker.docker_container:
+    name: loki
+    image: "grafana/loki:{{ loki_version }}"
+    restart_policy: unless-stopped
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - name: "{{ loki_docker_network }}"
+    volumes:
+      - "{{ loki_dir }}/config.yml:/etc/loki/local-config.yaml:ro"
+      - "{{ loki_dir }}/data:/loki"
+    published_ports:
+      - "{{ loki_bind_ip }}:{{ loki_http_port }}:3100"

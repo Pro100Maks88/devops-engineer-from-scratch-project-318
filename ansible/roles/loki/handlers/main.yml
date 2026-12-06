@@ -1,0 +1,6 @@
+---
+- name: Restart loki
+  become: true
+  community.docker.docker_container:
+    name: loki
+    restart: true
