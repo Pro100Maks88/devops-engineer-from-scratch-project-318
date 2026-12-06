@@ -17,6 +17,8 @@
 - **Yandex Cloud** — инфраструктура (ВМ, Managed PostgreSQL, Object Storage)
 - **Prometheus** — сервер наблюдаемости: сбор метрик с приложения, Node Exporter и Nginx Exporter
 - **Grafana** — дашборды (HTTP-трафик, JVM, системные ресурсы, Nginx) и алертинг с email-уведомлениями
+- **Loki** — централизованное хранилище логов (приложение и Nginx)
+- **Promtail** — агент сбора логов: чтение логов Nginx и контейнеров Docker, парсинг JSON, проставление лейблов
 
 ## Инфраструктура
 
@@ -31,6 +33,7 @@
 | ВМ мониторинга (Yandex Cloud) | `51.250.39.118` |
 | Prometheus UI | `http://51.250.39.118:9090` |
 | Grafana | `http://51.250.39.118:3000` |
+| Loki API | `10.130.0.19:3100` (приватная подсеть, наружу не открыт) |
 
 ## Обратный прокси и защита эндпоинтов
 
@@ -61,7 +64,7 @@ curl -s -u "${METRICS_USER}:${METRICS_PASSWORD}" http://130.193.58.173/actuator/
 
 Все обращения к защищённым эндпоинтам логируются Nginx в JSON-формате
 (`/var/log/nginx/metrics_access.log`): время, IP, статус, upstream и время ответа.
-Это удобно для разбора инцидентов и для будущего сбора логов.
+Это удобно для разбора инцидентов и для централизованного сбора логов (Loki).
 
 Пример записи в логе:
 
@@ -85,8 +88,8 @@ curl -s -u "${METRICS_USER}:${METRICS_PASSWORD}" http://130.193.58.173/actuator/
 ## Сервер наблюдаемости (Prometheus)
 
 Prometheus развёрнут на отдельной ВМ (группа `monitoring` в inventory) через Docker
-и Ansible. Контейнер изолирован в Docker-сети `monitoring` — она же в дальнейшем
-свяжет Prometheus с Grafana и Alertmanager. Для конфигов и данных выделены отдельные
+и Ansible. Контейнер изолирован в Docker-сети `monitoring` — она же связывает
+Prometheus, Grafana и Loki. Для конфигов и данных выделены отдельные
 volumes, поэтому при пересоздании контейнера история метрик сохраняется.
 
 Сбор метрик организован так:
@@ -106,7 +109,7 @@ volumes, поэтому при пересоздании контейнера и�
 ### Деплой и повторный запуск
 
 ```bash
-make monitoring   # раскатка/обновление Prometheus и Grafana на ВМ мониторинга
+make monitoring   # раскатка/обновление Prometheus, Grafana, Loki и Promtail
 ```
 
 ### Проверка таргетов (up == 1)
@@ -165,8 +168,8 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
 экспортера не содержат разбивку по кодам (1xx–5xx) и время обработки запроса —
 это ограничение сборки (такие данные доступны только в NGINX Plus через его API).
 Коды ответов и latency в этом проекте приходят из метрик приложения
-(Micrometer, см. раздел «Метрики приложения»); их также можно извлечь из
-access-логов Nginx через Loki.
+(Micrometer, см. раздел «Метрики приложения»), а из access-логов Nginx —
+через Loki (см. раздел «Централизованное логирование»).
 
 ### Порядок сбора
 
@@ -238,10 +241,70 @@ systemctl status nginx-exporter.service
 
 Ссылка на дашборд: `http://51.250.39.118:3000` → Dashboards → **Nginx Monitoring**.
 
+## Централизованное логирование (Loki + Promtail)
+
+Логи Nginx (JSON access-лог) и логи приложения (stdout контейнера Docker)
+централизованно собираются стеком **Promtail → Loki** и просматриваются в Grafana.
+
+### Как устроено
+
+- **Loki** (v3.1.1) развёрнут на ВМ мониторинга (`observability2`) ролью `loki`:
+  Docker-контейнер в сети `monitoring`, политика `restart: unless-stopped`,
+  данные хранятся в отдельном volume — логи переживают пересоздание контейнера.
+  Порт `3100` привязан к приватной подсети и наружу не открыт.
+- **Promtail** развёрнут на ВМ приложения (`observability`) ролью `promtail`:
+  конфиг рендерится из шаблона `promtail-config.yml.j2`, сервис обеспечен
+  автоперезапуском, позиция чтения файлов (`positions`) хранится в volume —
+  после рестарта агент продолжает с того места, где остановился.
+- **Источники логов:**
+  - `/var/log/nginx/*.log` — JSON access-логи Nginx;
+  - логи контейнеров Docker (`/var/lib/docker/containers/**`) — stdout/stderr
+    приложения, Promtail читает их через механизм автодискавери Docker.
+- **Парсинг и лейблы.** JSON-логи Nginx разбираются пайплайном (`json_parser`),
+  из них извлекаются поля `status`, `request`, `upstream_response_time` — по ним
+  можно строить алерты и графики. К каждому лог-потоку применяются лейблы:
+  `job` (`app` для логов приложения, `nginx` для access-логов), `app`
+  (`bulletins`), `container` (имя контейнера), `env`, `host`. Такой разметки
+  достаточно, чтобы фильтровать логи по источнику в Grafana и Loki API.
+- **Grafana** подключена к Loki как datasource (провижинится из репозитория),
+  в Explore доступны поиск по тексту, выборка по лейблам и график объёма логов
+  (Logs volume).
+
+### E2E-тест доставки логов
+
+Проверка сквозной доставки: запрос к несуществующей странице → лог в приложении
+→ Promtail → Loki → Grafana.
+
+```bash
+curl -s -o /dev/null http://130.193.58.173/nonexistent-page-for-e2e-test
+```
+
+Приложение корректно обрабатывает запрос и пишет в лог исключение
+`NoResourceFoundException`. Строка появляется в Grafana Explore по запросу:
+
+```logql
+{job=~"app|nginx"} |= "e2e-test"
+```
+
+В Common labels подтверждается разметка от Promtail:
+`app=bulletins, container=bulletins-container, env=prod, host=observability, job=app, service_name=bulletins, stream=stdout`.
+
+### Проверка
+
+```bash
+# Список лейблов в Loki
+curl -s http://10.130.0.19:3100/loki/api/v1/labels | python3 -m json.tool
+# Ожидается: app, container, env, filename, host, job, log_type, service_name, stream
+
+# Статусы сервисов
+docker ps | grep -E 'loki|promtail'
+# Ожидается: оба контейнера Up, restart policy unless-stopped
+```
+
 ## Grafana
 
-На ВМ мониторинга развёрнута **Grafana** (порт 3000) — визуализация метрик Prometheus.
-Создано четыре дашборда:
+На ВМ мониторинга развёрнута **Grafana** (порт 3000) — визуализация метрик
+Prometheus и логов Loki. Создано четыре дашборда:
 
 1. **HTTP Metrics** — RPS по кодам ответов, средняя латентность, P95, ошибки 5xx
    (источник — `http_server_requests_seconds_*`);
@@ -256,7 +319,7 @@ systemctl status nginx-exporter.service
 
 ## Алертинг и уведомления
 
-Настроены пять alert-правил Grafana, покрывающих обязательные сценарии задания.
+Настроены шесть alert-правил Grafana, покрывающих обязательные сценарии задания.
 Все правила и контакт-поинты созданы через **provisioning** (YAML-файлы), а не
 через UI — это гарантирует воспроизводимость стенда при повторном деплое.
 
@@ -264,7 +327,7 @@ systemctl status nginx-exporter.service
 
 ```
 ansible/roles/prometheus/files/grafana/provisioning/alerting/
-├── rules.yml    # alert-правила (группы application-health и system-resources)
+├── rules.yml    # alert-правила (группы application-health, system-resources, nginx-errors)
 ├── smtp.yml     # Contact point email-alerts (SMTP Яндекс Почты)
 └── policies.yml # Notification policies: маршрутизация алертов на email-alerts
 ```
@@ -275,12 +338,16 @@ ansible/roles/prometheus/files/grafana/provisioning/alerting/
 | :--- | :--- | :--- | :--- |
 | **ContainerDown** | `absent(up{job="spring_actuator"})` | > 0, for 1 мин | critical |
 | **High5xxErrors** | `sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))` | > 0, for 2 мин | critical |
+| **Nginx 5xx Errors** | LogQL-запрос к логам Nginx в Loki (`status` 5xx, парсинг JSON-лога) | превышение порога, for 1 мин | warning |
 | **DiskSpaceLow** | Заполнение корневого раздела `/` | > 85%, for 5 мин | warning |
 | **HighCPUUsage** | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100` | > 90%, for 5 мин | warning |
 | **MetricsMissing** | `up{job=~"spring_actuator\|node_exporter"} == 0` | for 5 мин | critical |
 
-Значения `for` подобраны так, чтобы короткие всплески (единичные ошибки, кратковременные
-пики CPU) не порождали ложных срабатываний, но реальная деградация фиксировалась быстро.
+Правило **Nginx 5xx Errors** работает поверх Loki: Promtail разбирает JSON-access-логи
+Nginx, извлекает поле `status`, и правило срабатывает, когда количество ошибок 5xx
+превышает порог. Значения `for` подобраны так, чтобы короткие всплески (единичные
+ошибки, кратковременные пики CPU) не порождали ложных срабатываний, но реальная
+деградация фиксировалась быстро.
 
 ### Канал уведомлений
 
@@ -298,7 +365,9 @@ ansible/roles/prometheus/files/grafana/provisioning/alerting/
    все правила загружены из provisioning (статус «Provisioned»). На скриншоте
    `grafana-alert-rules-firing.png` видно правило в состоянии **Firing**:
    на момент съёмки контейнер приложения был остановлен, и `ContainerDown`
-   корректно перешёл в Firing после 1 минуты (`for: 1m`).
+   корректно перешёл в Firing после 1 минуты (`for: 1m`). Скриншот
+   `grafana-alert-rules-nginx-5xx.png` показывает правило `Nginx 5xx Errors`
+   в нормальном состоянии.
 
 2. **Ручная проверка доставки.** Самый быстрый способ убедиться, что почта работает:
    в Grafana откройте **Alerting → Contact points → email-alerts → Test** —
@@ -354,11 +423,25 @@ for i in {1..100}; do curl -s -o /dev/null http://130.193.58.173:8080/api/bullet
   трафик ВМ приложения (node_exporter).
 - ![Nginx Monitoring](assets/nginx-monitoring.png) — дашборд метрик Nginx: статус (`nginx_up`), активные соединения, reading/writing/waiting и RPS (`rate(nginx_http_requests_total[1m])`).
 
+### Логирование (Loki + Promtail)
+
+- ![Loki E2E test success](assets/loki-e2e-test-success.png) — результат E2E-теста
+  доставки логов: строки лога приложения с исключением `NoResourceFoundException`
+  найдены в Grafana Explore по запросу `{job="app"} |= "e2e-test"`, видны график
+  Logs volume (всплеск в момент теста) и Common labels (`job=app`, `app=bulletins`,
+  `container=bulletins-container`, `env=prod`, `host=observability`) — подтверждение,
+  что Promtail корректно проставляет лейблы;
+- ![Loki E2E log rows](assets/loki-e2e-log-rows.png) — сырые строки лога в Grafana
+  Explore: запрос к `/nonexistent-page-for-e2e-test`, обработка ошибки и исключение
+  `NoResourceFoundException` от Spring Boot (временные метки и полный текст ошибки).
 
 ### Алертинг
 
 - ![Alert rules Firing](assets/grafana-alert-rules-firing.png) — список alert-правил
   в Grafana: правило в состоянии **Firing** после остановки контейнера приложения;
+- ![Alert rules Nginx 5xx](assets/grafana-alert-rules-nginx-5xx.png) — правило
+  **Nginx 5xx Errors** (LogQL-алерт по логам Loki) в нормальном состоянии:
+  правило активно, оценивается каждую минуту, ошибок 5xx нет;
 - ![Email notification](assets/grafana-email-notification.png) — письмо-уведомление
   Grafana, реально доставленное на почту (подтверждение работы SMTP-канала).
 
@@ -381,9 +464,19 @@ Basic-аутентификация действовала на весь `/actuat
 Плейбуки Ansible расположены в директории `ansible/`:
 
 - `ansible/deploy.yml` — основной плейбук для подготовки сервера и деплоя приложения;
-- `ansible/monitoring.yml` — деплой стека наблюдаемости (Prometheus, Grafana) на ВМ мониторинга;
+- `ansible/monitoring.yml` — деплой стека наблюдаемости
+  (Prometheus, Grafana, Loki, Promtail) на обе ВМ;
 - `ansible/inventory.ini` — инвентарь (список хостов) для Ansible;
 - `ansible/.env` — переменные окружения (секреты), не попадают в репозиторий (см. `.gitignore`).
+
+Роли наблюдаемости:
+
+```
+ansible/roles/
+├── prometheus/    # сервер Prometheus + provisioning Grafana (дашборды, алерты, datasource)
+├── loki/          # Loki на ВМ мониторинга (Docker, volume, приватный порт 3100)
+└── promtail/      # Promtail на ВМ приложения (сбор логов Nginx и Docker, лейблы)
+```
 
 ## Установка
 
@@ -413,7 +506,7 @@ make status      # Проверка состояния контейнера на
 make logs        # Просмотр логов приложения
 make health      # Проверка работоспособности сервиса (curl к /actuator/health)
 make metrics     # Проверка экспорта метрик Prometheus (curl к /actuator/prometheus)
-make monitoring  # Деплой Prometheus и Grafana (включая provisioning алертинга) на ВМ мониторинга
+make monitoring  # Деплой Prometheus, Grafana, Loki и Promtail (включая provisioning алертинга)
 ```
 
 ## Примеры проверки работы
