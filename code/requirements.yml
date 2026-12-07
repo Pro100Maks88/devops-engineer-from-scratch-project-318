@@ -1,0 +1,5 @@
+---
+# Ansible-коллекции проекта. Роли используют модули Docker
+# (docker_container, docker_network) из community.docker.
+collections:
+  - name: community.docker
