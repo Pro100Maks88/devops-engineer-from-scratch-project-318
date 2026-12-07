@@ -12,13 +12,13 @@
   roles:
     - node_exporter
     - nginx
-    - nginx-exporter
+    - nginx_exporter
 
   tasks:
 
     - name: Update apt cache
       ansible.builtin.apt:
-        update_cache: yes
+        update_cache: true
         cache_valid_time: 3600
 
     - name: Install prerequisites
@@ -50,19 +50,19 @@
           - containerd.io
           - docker-compose-plugin
         state: present
-        update_cache: yes
+        update_cache: true
 
     - name: Enable and start Docker
       ansible.builtin.systemd:
         name: docker
-        enabled: yes
+        enabled: true
         state: started
 
     - name: Add user to docker group
       ansible.builtin.user:
         name: golovinmd
         groups: docker
-        append: yes
+        append: true
 
     - name: Ensure app directory exists
       ansible.builtin.file:
@@ -70,6 +70,7 @@
         state: directory
         owner: golovinmd
         group: golovinmd
+        mode: "0755"
 
     - name: Copy .env file to server
       ansible.builtin.copy:
@@ -97,8 +98,8 @@
         restart_policy: always
         pull: false
         ports:
-          - "8080:8080"             
-          - "127.0.0.1:9090:9090"   
+          - "8080:8080"
+          - "127.0.0.1:9090:9090"
         env_file: "{{ env_file_path }}"
         log_driver: json-file
         log_options:

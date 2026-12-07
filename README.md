@@ -35,6 +35,94 @@
 | Grafana | `http://51.250.39.118:3000` |
 | Loki API | `10.130.0.19:3100` (приватная подсеть, наружу не открыт) |
 
+## Развёртывание с нуля
+
+Пошаговая инструкция для проверки стенда с чистого листа.
+
+### 1. Подготовка инфраструктуры (Yandex Cloud)
+
+1. Создайте две ВМ с Ubuntu 22.04 в **одной подсети** (Prometheus скрейпит
+   экспортеры по приватным адресам `10.130.0.x`):
+   - `observability` — ВМ приложения (публичный IP `130.193.58.173`);
+   - `observability2` — ВМ мониторинга (публичный IP `51.250.39.118`).
+   Откройте входящие порты: `22` (SSH), `80`, `8080` — на ВМ приложения;
+   `22`, `3000`, `9090` — на ВМ мониторинга.
+2. Создайте Managed PostgreSQL (база `bulletin`) и бакет Object Storage
+   (`bulletin-storage`), выпишите их реквизиты — они понадобятся для `.env`.
+
+### 2. SSH-ключи
+
+```bash
+ssh-keygen -t ed25519 -C "devops-project"
+```
+
+Публичный ключ добавьте в метаданные обеих ВМ, путь к приватному пропишите
+в `ansible/inventory.ini`:
+
+```ini
+130.193.58.173 ansible_user=golovinmd ansible_ssh_private_key_file=<путь-к-ключу>
+51.250.39.118 ansible_user=maxim ansible_ssh_private_key_file=<путь-к-ключу>
+```
+
+### 3. Fork и клон репозитория
+
+Сделайте форк репозитория и склонируйте его:
+
+```bash
+git clone https://github.com/<ваш-логин>/devops-engineer-from-scratch-project-318.git
+cd devops-engineer-from-scratch-project-318
+```
+
+Дальше все команды выполняются из корня проекта.
+
+### 4. Переменные окружения
+
+Создайте локальный файл секретов `ansible/.env` и заполните его
+(значения — данные вашего окружения):
+
+| Переменная | Назначение |
+| :--- | :--- |
+| `METRICS_USER`, `METRICS_PASSWORD` | Basic-аутентификация actuator-эндпоинтов (Nginx `.htpasswd`) |
+| `GF_SMTP_HOST`, `GF_SMTP_USER`, `GF_SMTP_PASSWORD`, `GF_SMTP_FROM` | SMTP для алертинга (пароль **приложения** Яндекс Почты, не основной пароль) |
+| Секреты БД (`DB_*`) | Подключение приложения к Managed PostgreSQL |
+| Секреты S3 (`STORAGE_S3_*`) | Доступ к Object Storage |
+
+Файл `ansible/.env` не попадает в репозиторий (см. `.gitignore`) — он нужен
+только на машине, с которой выполняется деплой.
+
+### 5. Переменные Vault
+
+Секреты, которые Ansible читает на стороне серверов (реквизиты БД, S3),
+хранятся в зашифрованном виде через **Ansible Vault**:
+
+```bash
+cd ansible
+ansible-vault create group_vars/all/vault.yml
+```
+
+Внутри — переменные с префиксом `vault_` (реквизиты PostgreSQL и Object Storage).
+Пароль от Vault хранится в локальном файле (вне репозитория, путь прописан
+в `ansible.cfg` через `vault_password_file`). Расшифровка происходит
+автоматически при запуске `make deploy` / `make monitoring`.
+
+### 6. Запуск
+
+```bash
+make ping        # проверка доступности обеих ВМ
+make deploy      # деплой приложения (Nginx, Docker, экспортеры)
+make monitoring  # деплой стека мониторинга (Prometheus, Grafana, Loki, Promtail)
+make smoke       # smoke-тест стенда (7 проверок)
+```
+
+### 7. Проверка
+
+- `make smoke` — все проверки должны вернуть OK (API, Swagger, метрики,
+  health, Prometheus, Grafana);
+- таргеты Prometheus: `http://51.250.39.118:9090/targets` — все четыре
+  таргета (`prometheus`, `node_exporter`, `spring_actuator`, `nginx`) в статусе **UP**;
+- Grafana: `http://51.250.39.118:3000` — четыре дашборда с данными;
+- алертинг: раздел «Как проверить работу алертинга» ниже.
+
 ## Обратный прокси и защита эндпоинтов
 
 Management-порт `9090` слушает только `127.0.0.1` и наружу недоступен. Доступ
@@ -467,7 +555,8 @@ Basic-аутентификация действовала на весь `/actuat
 - `ansible/monitoring.yml` — деплой стека наблюдаемости
   (Prometheus, Grafana, Loki, Promtail) на обе ВМ;
 - `ansible/inventory.ini` — инвентарь (список хостов) для Ansible;
-- `ansible/.env` — переменные окружения (секреты), не попадают в репозиторий (см. `.gitignore`).
+- `ansible/.env` — переменные окружения (секреты), создаётся локально,
+  в репозиторий не попадает (см. `.gitignore`).
 
 Роли наблюдаемости:
 
@@ -478,35 +567,21 @@ ansible/roles/
 └── promtail/      # Promtail на ВМ приложения (сбор логов Nginx и Docker, лейблы)
 ```
 
-## Установка
-
-```bash
-git clone https://github.com/Pro100Maks88/devops-engineer-from-scratch-project-318.git
-cd devops-engineer-from-scratch-project-318
-```
-
-Перед запуском необходимо подготовить файл с секретами:
-
-```bash
-cp ansible/.env.example ansible/.env
-```
-
-(Если файла .env.example нет, создайте ansible/.env вручную и пропишите в нём переменные согласно документации проекта.)
-
-Заполните ansible/.env данными вашего окружения (IP, пользователь, пароли,
-`GF_SMTP_*` — настройки почты для алертинга).
-
 ## Команды запуска
 
 Все операции выполняются через Makefile в корне проекта:
 
 ```bash
+make ping        # Проверка доступности обеих ВМ (ansible ping)
 make deploy      # Запуск плейбука ansible/deploy.yml: подготовка сервера и раскатка приложения
-make status      # Проверка состояния контейнера на сервере (аналог docker ps)
+make monitoring  # Деплой Prometheus, Grafana, Loki и Promtail (включая provisioning алертинга)
+make status      # Проверка состояния контейнеров на сервере (аналог docker ps)
 make logs        # Просмотр логов приложения
 make health      # Проверка работоспособности сервиса (curl к /actuator/health)
 make metrics     # Проверка экспорта метрик Prometheus (curl к /actuator/prometheus)
-make monitoring  # Деплой Prometheus, Grafana, Loki и Promtail (включая provisioning алертинга)
+make smoke       # Smoke-тест стенда: 7 проверок (API, Swagger, метрики, health, Prometheus, Grafana)
+make lint        # ansible-lint (профиль production)
+make test        # ping хостов + smoke-тест
 ```
 
 ## Примеры проверки работы

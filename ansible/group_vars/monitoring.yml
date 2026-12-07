@@ -36,9 +36,8 @@ prometheus_targets:
       service: "nginx"
 
 # --- Grafana ---
-grafana_image: "grafana/grafana-oss:11.3.0"
-grafana_container_name: "grafana"
-grafana_port_host: 3000
+prometheus_grafana_image: "grafana/grafana-oss:11.3.0"
+prometheus_grafana_container_name: "grafana"
 
 # Datasources: Prometheus в той же docker-сети, поэтому адресуем по имени контейнера
 grafana_prometheus_url: "http://prometheus:9090"

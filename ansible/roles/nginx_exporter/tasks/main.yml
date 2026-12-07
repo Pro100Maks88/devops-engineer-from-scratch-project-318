@@ -8,11 +8,14 @@
 
 - name: Download nginx-prometheus-exporter
   ansible.builtin.get_url:
-    url: "https://github.com/nginxinc/nginx-prometheus-exporter/releases/download/v{{ nginx_exporter_version }}/nginx-prometheus-exporter_{{ nginx_exporter_version }}_linux_amd64.tar.gz"
+    url: >-
+      https://github.com/nginxinc/nginx-prometheus-exporter/releases/download/v{{
+      nginx_exporter_version }}/nginx-prometheus-exporter_{{
+      nginx_exporter_version }}_linux_amd64.tar.gz
     dest: /tmp/nginx-prometheus-exporter.tar.gz
     mode: "0644"
-  register: download_result
-  until: download_result is succeeded
+  register: nginx_exporter_download_result
+  until: nginx_exporter_download_result is succeeded
   retries: 3
   delay: 5
 

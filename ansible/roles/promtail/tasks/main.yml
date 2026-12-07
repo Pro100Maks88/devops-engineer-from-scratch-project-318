@@ -1,7 +1,7 @@
 ---
 - name: Create Promtail directory
   become: true
-  file:
+  ansible.builtin.file:
     path: "{{ promtail_dir }}"
     state: directory
     owner: root
@@ -10,7 +10,7 @@
 
 - name: Render Promtail config
   become: true
-  template:
+  ansible.builtin.template:
     src: promtail-config.yml.j2
     dest: "{{ promtail_dir }}/config.yml"
     owner: root
@@ -31,4 +31,3 @@
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - promtail-positions:/var/lib/promtail
-

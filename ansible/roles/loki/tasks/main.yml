@@ -1,6 +1,6 @@
 - name: Create Loki directories
   become: true
-  file:
+  ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     owner: "10001"
@@ -13,7 +13,7 @@
 
 - name: Render Loki config
   become: true
-  template:
+  ansible.builtin.template:
     src: loki-config.yml.j2
     dest: "{{ loki_dir }}/config.yml"
     owner: root

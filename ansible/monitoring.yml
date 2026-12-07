@@ -4,10 +4,10 @@
   become: true
   roles:
     - prometheus
-    - loki 
+    - loki
 
 - name: Deploy Promtail log collector
-  hosts: observability   
+  hosts: observability
   become: true
   roles:
     - promtail

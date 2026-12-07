@@ -6,7 +6,7 @@ positions:
   filename: /var/lib/promtail/positions.yaml
 
 clients:
-  - url: {{ loki_url }}/loki/api/v1/push
+  - url: {{ promtail_loki_url }}/loki/api/v1/push
 
 scrape_configs:
   # Логи Nginx с хоста
@@ -16,16 +16,16 @@ scrape_configs:
         labels:
           job: nginx
           app: nginx
-          env: {{ env_name }}
-          host: {{ host_name }}
+          env: {{ promtail_env_name }}
+          host: {{ promtail_host_name }}
           log_type: access
           __path__: /var/log/nginx/access.log
       - targets: [localhost]
         labels:
           job: nginx
           app: nginx
-          env: {{ env_name }}
-          host: {{ host_name }}
+          env: {{ promtail_env_name }}
+          host: {{ promtail_host_name }}
           log_type: error
           __path__: /var/log/nginx/error.log
 
@@ -36,20 +36,20 @@ scrape_configs:
         refresh_interval: 5s
         filters:
           - name: name
-            values: ["{{ app_container_name }}"]
+            values: ["{{ promtail_app_container_name }}"]
     relabel_configs:
       - source_labels: [__meta_docker_container_name]
         regex: /(.*)
         target_label: container
       - source_labels: [__meta_docker_container_log_stream]
         target_label: stream
-      - replacement: {{ app_name }}
+      - replacement: {{ promtail_app_name }}
         target_label: app
       - replacement: app
         target_label: job
-      - replacement: {{ env_name }}
+      - replacement: {{ promtail_env_name }}
         target_label: env
-      - replacement: {{ host_name }}
+      - replacement: {{ promtail_host_name }}
         target_label: host
     pipeline_stages:
       - json:

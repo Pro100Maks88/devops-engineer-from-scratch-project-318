@@ -8,6 +8,6 @@
 
 - name: Restart grafana
   community.docker.docker_container:
-    name: "{{ grafana_container_name }}"
+    name: "{{ prometheus_grafana_container_name }}"
     state: started
     restart: true

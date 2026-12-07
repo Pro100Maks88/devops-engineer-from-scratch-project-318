@@ -154,7 +154,11 @@ groups:
                 type: prometheus
                 uid: prometheus
               expr: |-
-                100 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} * 100)
+                100 - (
+                  node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+                  / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+                  * 100
+                )
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -227,67 +231,6 @@ groups:
                 - evaluator:
                     params:
                       - 90
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    datasourceUid: __expr__
-                    model: {}
-                  reducer:
-                    params: []
-                    type: gt
-                  type: query
-              datasource:
-                name: Expression
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              reducer: last
-              refId: C
-              settings:
-                mode: dropNN
-                NN: 0
-              type: threshold
-            relativeTimeRange:
-              from: 0
-              to: 0
-
-      - uid: metrics-missing
-        title: MetricsMissing
-        condition: C
-        for: 5m
-        noDataState: NoData
-        execErrState: Error
-        annotations:
-          summary: Метрики не поступают дольше 5 минут
-          description: Какой-то из таргетов (spring_actuator или node_exporter) отвечает up=0
-        labels:
-          severity: critical
-          service: observability
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 600
-              to: 0
-            datasourceUid: prometheus
-            model:
-              datasource:
-                type: prometheus
-                uid: prometheus
-              expr: up{job=~"spring_actuator|node_exporter"} == 0
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              refId: A
-          - refId: C
-            datasourceUid: __expr__
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - 0
                     type: gt
                   operator:
                     type: and
