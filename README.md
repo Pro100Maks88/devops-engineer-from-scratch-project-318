@@ -16,7 +16,7 @@
 - **Make** — интерфейс для запуска задач
 - **Yandex Cloud** — инфраструктура (ВМ, Managed PostgreSQL, Object Storage)
 - **Prometheus** — сервер наблюдаемости: сбор метрик с приложения, Node Exporter и Nginx Exporter
-- **Grafana** — дашборды (HTTP-трафик, JVM, системные ресур스, Nginx) и алертинг с email-уведомлениями
+- **Grafana** — дашборды (HTTP-трафик, JVM, системные ресурсы, Nginx) и алертинг с email-уведомлениями
 - **Loki** — централизованное хранилище логов (приложение и Nginx)
 - **Promtail** — агент сбора логов: чтение логов Nginx и контейнеров Docker, парсинг JSON, проставление лейблов
 
@@ -41,7 +41,7 @@
 
 ### 1. Подготовка инфраструктуры (Yandex Cloud)
 
-1. Создайте две ВМ с Ubuntu 24.04 в **одной подсети** (Prometheus скрейпит
+1. Создайте две ВМ с Ubuntu 22.04 в **одной подсети** (Prometheus скрейпит
    экспортеры по приватным адресам `10.130.0.x`):
    - `observability` — ВМ приложения (публичный IP `130.193.58.173`);
    - `observability2` — ВМ мониторинга (публичный IP `51.250.39.118`).
@@ -88,12 +88,24 @@ cd devops-engineer-from-scratch-project-318
 | Секреты S3 (`STORAGE_S3_*`) | Доступ к Object Storage |
 
 Файл `ansible/.env` не попадает в репозиторий (см. `.gitignore`) — он нужен
-только на машине, с которой выполняется деплой. Секреты, которые Ansible
-использует при деплое (реквизиты БД, S3, SMTP), читаются из этого же файла
-при запуске `make deploy` / `make monitoring` — отдельного хранилища
-секретов в проекте нет.
+только на машине, с которой выполняется деплой.
 
-### 5. Запуск
+### 5. Переменные Vault
+
+Секреты, которые Ansible читает на стороне серверов (реквизиты БД, S3),
+хранятся в зашифрованном виде через Ansible Vault:
+
+```bash
+cd ansible
+ansible-vault create group_vars/all/vault.yml
+```
+
+Внутри — переменные с префиксом `vault_` (реквизиты PostgreSQL и Object Storage).
+Пароль от Vault хранится в локальном файле (вне репозитория, путь прописан в
+`ansible.cfg` через `vault_password_file`). Расшифровка происходит автоматически
+при запуске `make deploy` / `make monitoring`.
+
+### 6. Запуск
 
 ```bash
 make ping        # проверка доступности обеих ВМ
@@ -102,7 +114,7 @@ make monitoring  # деплой стека мониторинга (Prometheus, G
 make smoke       # smoke-тест стенда (7 проверок)
 ```
 
-### 6. Проверка
+### 7. Проверка
 
 - `make smoke` — все проверки должны вернуть OK (API, Swagger, метрики,
   health, Prometheus, Grafana);
@@ -416,8 +428,8 @@ ansible/roles/prometheus/files/grafana/provisioning/alerting/
 | **MetricsMissing** | `up{job=~"spring_actuator\|node_exporter"}` | значение < 1 | 5 мин | Alerting | critical |
 | **High5xxErrors** | `sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))` | > 0 | 2 мин | NoData | critical |
 | **Nginx 5xx Errors** | LogQL к логам Nginx в Loki: `sum(rate({job="nginx"} \| json \| status >= 500 [5m]))` | > 0 | 1 мин | NoData | warning |
-| **DiskSpaceLow** | `100 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs\|overlay"} / node_filesystem_size_bytes{...} * 100)` | > 85 | 5 мин | NoData | warning |
-| **HighCPUUsage** | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100` | > 90 | 5 мин | NoData | warning |
+| **DiskSpaceLow** | Заполнение корневого раздела `/` | > 85% | 5 мин | NoData | warning |
+| **HighCPUUsage** | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100` | > 90% | 5 мин | NoData | warning |
 
 **Почему условие задано через порог, а не через `== 0`.** Правила доступности
 (ContainerDown, MetricsMissing) используют запрос `up{...}` **без сравнения**,
