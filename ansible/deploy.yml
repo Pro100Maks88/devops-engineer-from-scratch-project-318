@@ -4,10 +4,12 @@
   become: true
   vars:
     app_name: bulletins
-    docker_image: golovinmd/project-devops-deploy:latest
+    docker_image: golovinmd/project-devops-deploy:1.0.0
     container_name: "{{ app_name }}-container"
     app_dir: /home/golovinmd/bulletins
     env_file_path: "{{ app_dir }}/.env"
+    app_port: 8080
+    monitoring_subnet: 10.130.0.0/24
 
   roles:
     - node_exporter
@@ -80,25 +82,15 @@
         group: golovinmd
         mode: '0600'
 
-    - name: Stop and remove existing container if exists
-      community.docker.docker_container:
-        name: "{{ container_name }}"
-        state: absent
-
-    - name: Pull latest image
-      community.docker.docker_image:
-        name: "{{ docker_image }}"
-        source: pull
-
-    - name: Run new container
+    - name: Deploy application container
       community.docker.docker_container:
         name: "{{ container_name }}"
         image: "{{ docker_image }}"
         state: started
         restart_policy: always
-        pull: false
+        pull: missing
         ports:
-          - "8080:8080"
+          - "127.0.0.1:8080:8080"
           - "127.0.0.1:9090:9090"
         env_file: "{{ env_file_path }}"
         log_driver: json-file

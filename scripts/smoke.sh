@@ -37,16 +37,31 @@ check() {
   fi
 }
 
+check_closed() {
+  # check_closed "описание" "url" — ожидаем, что соединение не устанавливается
+  local desc="$1" url="$2"
+  local code
+  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "${url}" 2>/dev/null)
+  if [ "${code}" = "000" ]; then
+    echo "OK   ${desc} (соединение отклонено)"
+    pass=$((pass + 1))
+  else
+    echo "FAIL ${desc} — порт отвечает (код ${code}), ожидалось закрытое соединение"
+    fail=1
+  fi
+}
+
 echo "=== Smoke-тест стенда ==="
 echo "Приложение: ${APP_HOST}, мониторинг: ${MONITORING_HOST}"
 echo
 
-echo "--- Приложение ---"
-check "API: список объявлений"            200 "http://${APP_HOST}:8080/api/bulletins"
-check "Swagger UI"                        200 "http://${APP_HOST}:8080/swagger-ui/index.html"
+echo "--- Приложение (через Nginx) ---"
+check "API: список объявлений"            200 "http://${APP_HOST}/api/bulletins"
+check "Swagger UI"                        200 "http://${APP_HOST}/swagger-ui/index.html"
 
-echo "--- Nginx / actuator ---"
-check "Метрики Prometheus (открыты)"      200 "http://${APP_HOST}/actuator/prometheus"
+echo "--- Nginx / безопасность ---"
+check "Метрики Prometheus закрыты извне (ожидаем 403)" 403 "http://${APP_HOST}/actuator/prometheus"
+check_closed "Порт 8080 не доступен извне (только loopback)" "http://${APP_HOST}:8080/api/bulletins"
 check "Health без пароля (ожидаем 401)"   401 "http://${APP_HOST}/actuator/health"
 check "Health с Basic-аутентификацией"    200 "http://${APP_HOST}/actuator/health" \
   -u "${METRICS_USER}:${METRICS_PASSWORD}"
@@ -62,3 +77,4 @@ else
   echo "ЕСТЬ СБОИ — см. строки FAIL выше"
 fi
 exit "${fail}"
+

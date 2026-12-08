@@ -16,10 +16,12 @@ server {
     access_log /var/log/nginx/metrics_access.log metrics_json;
     access_log /var/log/nginx/metrics_error.log metrics_json if=$log_error;
 
-    # Метрики для Prometheus — без аутентификации (единственная открытая точка).
-    # Точный матч location "=" приоритетнее префиксного location /actuator/,
-    # но для читаемости оставлен первым.
+    # Метрики для Prometheus — без аутентификации, но только из приватной
+    # подсети мониторинга (та же схема, что у stub_status).
+    # Prometheus скрейпит таргет по приватному адресу ВМ приложения.
     location = /actuator/prometheus {
+        allow {{ monitoring_subnet }};
+        deny all;
         auth_basic off;
         proxy_pass http://127.0.0.1:{{ app_management_port }};
         proxy_set_header Host $host;
@@ -33,6 +35,16 @@ server {
         proxy_pass http://127.0.0.1:{{ app_management_port }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    # Основной трафик приложения: API, Swagger UI и прочее.
+    # Приложение больше не доступно напрямую на 8080 — только через Nginx.
+    location / {
+        proxy_pass http://127.0.0.1:{{ app_port }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 
@@ -49,4 +61,5 @@ server {
         access_log off;
     }
 }
+
 
