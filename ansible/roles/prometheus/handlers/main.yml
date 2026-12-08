@@ -5,9 +5,3 @@
     image: "{{ prometheus_image }}"
     state: started
     restart: true
-
-- name: Restart grafana
-  community.docker.docker_container:
-    name: "{{ prometheus_grafana_container_name }}"
-    state: started
-    restart: true

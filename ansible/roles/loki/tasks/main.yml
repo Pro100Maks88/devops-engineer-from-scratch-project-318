@@ -1,3 +1,4 @@
+---
 - name: Create Loki directories
   become: true
   ansible.builtin.file:
@@ -9,7 +10,6 @@
   loop:
     - "{{ loki_dir }}"
     - "{{ loki_dir }}/data"
-
 
 - name: Render Loki config
   become: true

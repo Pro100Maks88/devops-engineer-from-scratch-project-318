@@ -1,3 +1,4 @@
+---
 nginx_exporter_version: "1.4.2"
 nginx_exporter_user: nginx_exporter
 nginx_exporter_listen_address: ":9113"

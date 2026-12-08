@@ -5,6 +5,7 @@
   roles:
     - prometheus
     - loki
+    - grafana
 
 - name: Deploy Promtail log collector
   hosts: observability

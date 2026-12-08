@@ -1,3 +1,4 @@
+---
 - name: Restart promtail
   become: true
   community.docker.docker_container:

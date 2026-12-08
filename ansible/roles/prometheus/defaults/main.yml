@@ -1,12 +1,7 @@
+---
 # --- Prometheus ---
 prometheus_config_dir: /opt/prometheus/config
 prometheus_data_dir: /opt/prometheus/data
+prometheus_image: "prom/prometheus:v2.53.1"
 prometheus_port: 9090
-
-# --- Grafana ---
-prometheus_grafana_image: "grafana/grafana-oss:11.3.0"
-prometheus_grafana_container_name: "grafana"
-prometheus_grafana_port: 3000
-prometheus_grafana_data_dir: "/opt/grafana/data"
-prometheus_grafana_provisioning_dir: "/opt/grafana/provisioning"
-prometheus_grafana_dashboards_dir: "/opt/grafana/dashboards"
+prometheus_retention: 15d

@@ -84,7 +84,8 @@ cd devops-engineer-from-scratch-project-318
 | Переменная | Назначение |
 | :--- | :--- |
 | `METRICS_USER`, `METRICS_PASSWORD` | Basic-аутентификация actuator-эндпоинтов (Nginx `.htpasswd`) |
-| `GF_SMTP_HOST`, `GF_SMTP_USER`, `GF_SMTP_PASSWORD`, `GF_SMTP_FROM` | SMTP для алертинга (пароль **приложения** Яндекс Почты, не основной пароль) |
+| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | Логин и пароль администратора Grafana |
+| `GF_SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_ADDRESS` | SMTP для алертинга (пароль **приложения** Яндекс Почты, не основной пароль) |
 | Секреты БД (`DB_*`) | Подключение приложения к Managed PostgreSQL |
 | Секреты S3 (`STORAGE_S3_*`) | Доступ к Object Storage |
 
@@ -310,7 +311,7 @@ Reverse proxy — ключевой компонент цепочки, поэто
   порту `9113` (приватная подсеть).
 - Prometheus (ВМ `observability2`) опрашивает таргет `job="nginx"`.
 - Дашборд «Nginx Monitoring» провизионируется из репозитория вместе с остальными:
-  `ansible/roles/prometheus/files/grafana/dashboards/nginx-monitoring.json`.
+  `ansible/roles/grafana/files/dashboards/nginx-monitoring.json`.
 
 ### Что показывает дашборд
 
@@ -412,7 +413,10 @@ docker ps | grep -E 'loki|promtail'
 ## Grafana
 
 На ВМ мониторинга развёрнута **Grafana** (порт 3000) — визуализация метрик
-Prometheus и логов Loki. Создано четыре дашборда:
+Prometheus и логов Loki. Grafana развёрнута отдельной Ansible-ролью `grafana`:
+Docker-контейнер в сети `monitoring`, переменные для SMTP и пароля администратора
+берутся из `ansible/.env`, все конфиги (datasources, дашборды, алертинг)
+провижинятся из репозитория. Создано четыре дашборда:
 
 1. **HTTP Metrics** — RPS по кодам ответов, средняя латентность, P95, ошибки 5xx
    (источник — `http_server_requests_seconds_*`);
@@ -423,7 +427,7 @@ Prometheus и логов Loki. Создано четыре дашборда:
    reading/writing/waiting и RPS (источник — `nginx_*` через nginx-prometheus-exporter).
 
 Все дашборды провизионируются из репозитория
-(`ansible/roles/prometheus/files/grafana/dashboards/*.json`).
+(`ansible/roles/grafana/files/dashboards/*.json`).
 
 ## Алертинг и уведомления
 
@@ -434,7 +438,7 @@ Prometheus и логов Loki. Создано четыре дашборда:
 Файлы провижининга:
 
 ```
-ansible/roles/prometheus/files/grafana/provisioning/alerting/
+ansible/roles/grafana/files/provisioning/alerting/
 ├── rules.yml    # alert-правила (группы application-health, nginx-errors, system-resources)
 ├── smtp.yml     # Contact point email-alerts (SMTP Яндекс Почты)
 └── policies.yml # Notification policies: маршрутизация алертов на email-alerts
@@ -476,7 +480,8 @@ Nginx 5xx Errors находятся в состоянии NoData, когда з�
 
 - **Тип:** Email (SMTP), сервис — Яндекс Почта.
 - **Contact Point:** `email-alerts`, настроен через provisioning (`smtp.yml`).
-- **Конфигурация:** переменные `GF_SMTP_*` берутся из файла `ansible/.env` —
+- **Конфигурация:** переменные `GF_SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`,
+  `SMTP_FROM_ADDRESS` берутся из файла `ansible/.env` —
   он не попадает в репозиторий (см. `.gitignore`), для доступа используется
   **пароль приложения**, а не основной пароль почты.
 - **Проверка доставки:** письма реально доходят во «Входящие» (скриншот ниже);
@@ -630,7 +635,8 @@ Basic-аутентификация действовала на весь `/actuat
 
 ```
 ansible/roles/
-├── prometheus/    # сервер Prometheus + provisioning Grafana (дашборды, алерты, datasource)
+├── prometheus/    # сервер Prometheus (Docker, конфиг, таргеты)
+├── grafana/       # Grafana на ВМ мониторинга: дашборды, datasource и alert-правила (provisioning)
 ├── loki/          # Loki на ВМ мониторинга (Docker, volume, приватный порт 3100)
 └── promtail/      # Promtail на ВМ приложения (сбор логов Nginx и Docker, лейблы)
 ```
@@ -653,6 +659,11 @@ make lint         # ansible-lint (профиль production)
 make test         # ping хостов + smoke-тест
 ```
 
+Проверка `make lint` использует файл `ansible/.ansible-lint`: из неё исключены
+сторонняя роль `geerlingguy.docker` и статические ассеты Grafana
+(`roles/grafana/files`) — это ассеты, а не Ansible-код; собственные плейбуки,
+роли и шаблоны проверяются полностью.
+
 ## Примеры проверки работы
 
 После выполнения make deploy проверьте доступность сервиса (через Nginx, порт 80):
@@ -670,3 +681,4 @@ Swagger UI доступен по адресу: http://130.193.58.173/swagger-ui/
 ## О Хекслете
 
 [Хекслет](https://ru.hexlet.io/) — школа программирования: авторские программы обучения с практикой, поддержкой наставников и реальными проектами, которые остаются в резюме. Этот репозиторий — один из таких проектов.
+

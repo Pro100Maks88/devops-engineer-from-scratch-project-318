@@ -1,0 +1,4 @@
+---
+exclude_paths:
+  - roles/geerlingguy.docker
+  - roles/grafana/files
