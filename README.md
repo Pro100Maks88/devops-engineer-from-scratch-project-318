@@ -41,7 +41,7 @@
 
 ### 1. Подготовка инфраструктуры (Yandex Cloud)
 
-1. Создайте две ВМ с Ubuntu 22.04 в **одной подсети** (Prometheus скрейпит
+1. Создайте две ВМ с Ubuntu 24.04 в **одной подсети** (Prometheus скрейпит
    экспортеры по приватным адресам `10.130.0.x`):
    - `observability` — ВМ приложения (публичный IP `130.193.58.173`);
    - `observability2` — ВМ мониторинга (публичный IP `51.250.39.118`).
@@ -255,8 +255,8 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
    - `http://130.193.58.173/actuator/prometheus` — через Nginx;
    - `10.130.0.15:9100/metrics` — по приватной подсети (node_exporter);
    - `10.130.0.15:9113/metrics` — по приватной подсети (nginx-exporter).
-4. Конфиг рендерится Ansible из шаблона `prometheus.yml.j2`; правила алертинга
-   подключены через `rule_files` (`alert_rules.yml` в репозитории).
+4. Конфиг рендерится Ansible из шаблона `prometheus.yml.j2`; alert-правила
+   провизионируются в Grafana из YAML-файлов (см. раздел «Алертинг и уведомления»).
 
 ## Nginx Prometheus Exporter
 
@@ -403,27 +403,42 @@ Prometheus и логов Loki. Создано четыре дашборда:
 
 ```
 ansible/roles/prometheus/files/grafana/provisioning/alerting/
-├── rules.yml    # alert-правила (группы application-health, system-resources, nginx-errors)
+├── rules.yml    # alert-правила (группы application-health, nginx-errors, system-resources)
 ├── smtp.yml     # Contact point email-alerts (SMTP Яндекс Почты)
 └── policies.yml # Notification policies: маршрутизация алертов на email-alerts
 ```
 
 ### Настроенные правила
 
-| Правило | Триггер | Порог / for | Severity |
-| :--- | :--- | :--- | :--- |
-| **ContainerDown** | `absent(up{job="spring_actuator"})` | > 0, for 1 мин | critical |
-| **High5xxErrors** | `sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))` | > 0, for 2 мин | critical |
-| **Nginx 5xx Errors** | LogQL-запрос к логам Nginx в Loki (`status` 5xx, парсинг JSON-лога) | превышение порога, for 1 мин | warning |
-| **DiskSpaceLow** | Заполнение корневого раздела `/` | > 85%, for 5 мин | warning |
-| **HighCPUUsage** | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100` | > 90%, for 5 мин | warning |
-| **MetricsMissing** | `up{job=~"spring_actuator\|node_exporter"} == 0` | for 5 мин | critical |
+| Правило | Запрос (A) | Условие срабатывания | for | noDataState | Severity |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **ContainerDown** | `up{job="spring_actuator"}` | значение < 1 | 1 мин | Alerting | critical |
+| **MetricsMissing** | `up{job=~"spring_actuator\|node_exporter"}` | значение < 1 | 5 мин | Alerting | critical |
+| **High5xxErrors** | `sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))` | > 0 | 2 мин | NoData | critical |
+| **Nginx 5xx Errors** | LogQL к логам Nginx в Loki: `sum(rate({job="nginx"} \| json \| status >= 500 [5m]))` | > 0 | 1 мин | NoData | warning |
+| **DiskSpaceLow** | `100 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs\|overlay"} / node_filesystem_size_bytes{...} * 100)` | > 85 | 5 мин | NoData | warning |
+| **HighCPUUsage** | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100` | > 90 | 5 мин | NoData | warning |
+
+**Почему условие задано через порог, а не через `== 0`.** Правила доступности
+(ContainerDown, MetricsMissing) используют запрос `up{...}` **без сравнения**,
+а порог срабатывания задан в условии как «значение < 1». Так поведение правила
+однозначно: живой таргет даёт `up = 1` → Normal, упавший — `up = 0` → Firing,
+а пропавшая серия (нет данных вовсе) при `noDataState: Alerting` тоже уводит
+правило в Firing. Если бы в запросе стояло `up == 0`, живой контейнер давал бы
+**пустой результат** (серия отфильтровывается), Grafana считала бы это NoData,
+и при `noDataState: Alerting` правило горело бы Firing постоянно. Этот реальный
+инцидент был обнаружен и исправлен (см. раздел «Инциденты»).
 
 Правило **Nginx 5xx Errors** работает поверх Loki: Promtail разбирает JSON-access-логи
 Nginx, извлекает поле `status`, и правило срабатывает, когда количество ошибок 5xx
 превышает порог. Значения `for` подобраны так, чтобы короткие всплески (единичные
 ошибки, кратковременные пики CPU) не порождали ложных срабатываний, но реальная
 деградация фиксировалась быстро.
+
+**Про бейджи «No data» на списке правил:** правила High5xxErrors и
+Nginx 5xx Errors находятся в состоянии NoData, когда за последние 5 минут нет
+ни одной ошибки 5xx — это нормальная рабочая картина, а не сбой (у обоих правил
+`noDataState: NoData`).
 
 ### Канал уведомлений
 
@@ -432,37 +447,49 @@ Nginx, извлекает поле `status`, и правило срабатыв�
 - **Конфигурация:** переменные `GF_SMTP_*` берутся из файла `ansible/.env` —
   он не попадает в репозиторий (см. `.gitignore`), для доступа используется
   **пароль приложения**, а не основной пароль почты.
-- **Проверка доставки:** письма реально доходят (скриншот ниже), при отсутствии
-  письма стоит проверить папку «Спам».
+- **Проверка доставки:** письма реально доходят во «Входящие» (скриншот ниже);
+  при отсутствии письма стоит проверить папку «Спам».
 
 ### Как проверить работу алертинга (инструкция для проверяющего)
 
 1. **Статус правил.** Откройте `http://51.250.39.118:3000/alerting/list` —
-   все правила загружены из provisioning (статус «Provisioned»). На скриншоте
-   `grafana-alert-rules-firing.png` видно правило в состоянии **Firing**:
-   на момент съёмки контейнер приложения был остановлен, и `ContainerDown`
-   корректно перешёл в Firing после 1 минуты (`for: 1m`). Скриншот
-   `grafana-alert-rules-nginx-5xx.png` показывает правило `Nginx 5xx Errors`
-   в нормальном состоянии.
+   все правила загружены из provisioning (статус «Provisioned»), в спокойном
+   состоянии все находятся в **Normal**.
 
 2. **Ручная проверка доставки.** Самый быстрый способ убедиться, что почта работает:
    в Grafana откройте **Alerting → Contact points → email-alerts → Test** —
    придёт тестовое письмо.
 
-3. **Полный цикл срабатывания.** Чтобы повторить демонстрацию:
+3. **Полный цикл срабатывания (проверено на стенде 08.12.2026).** Чтобы повторить
+   демонстрацию:
 
    ```bash
-   # остановить контейнер приложения (на ВМ 130.193.58.173)
-   docker stop <имя-контейнера-приложения>
-   # через 1 минуту ContainerDown перейдёт в Firing, Grafana отправит письмо
-   # на maksim.golovin1@yandex.ru (проверьте и папку «Спам»)
-
-   # вернуть сервис
-   docker start <имя-контейнера-приложения>
+   # 1. Остановить контейнер приложения (на ВМ 130.193.58.173)
+   docker stop bulletins-container
    ```
 
-   При остановленном приложении также срабатывает правило `MetricsMissing`
-   (`up == 0` для таргета `spring_actuator`).
+   Дальше Grafana проходит через состояния: через ~30 секунд правило
+   ContainerDown переходит в **Pending** (условие выполняется, но ещё не
+   отработало окно `for: 1m`), через минуту — в **Firing**. Одновременно в
+   Pending уходит правило MetricsMissing (`for: 5m`), которое также детектирует
+   пропажу таргета `spring_actuator`. На почту `maksim.golovin1@yandex.ru`
+   приходит письмо с заголовком Firing, summary «Контейнер приложения упал» и
+   значениями запроса (`A=0` — метрика `up` равна нулю, `C=1` — условие
+   сработало).
+
+   ```bash
+   # 2. Вернуть сервис
+   docker start bulletins-container
+   ```
+
+   Через 1–2 минуты ContainerDown возвращается в **Normal**, MetricsMissing —
+   после отработки своего окна `for: 5m`. Состояние всех правил снова Normal —
+   цикл «падение → обнаружение → уведомление → восстановление» замкнут.
+
+4. **Скриншоты цикла** (см. раздел «Скриншоты → Алертинг»):
+   `grafana-alert-rules-firing.png` — правило в состоянии Firing после остановки
+   контейнера; `grafana-alert-pending.png` — переходное состояние Pending;
+   `grafana-email-notification.png` — реально доставленное письмо.
 
 ## Нагрузочное тестирование
 
@@ -496,7 +523,7 @@ for i in {1..100}; do curl -s -o /dev/null http://130.193.58.173:8080/api/bullet
 - ![Application Health](assets/application-health.png) — JVM heap, живые потоки,
   GC-паузы и uptime приложения;
 - ![System Resources](assets/system-resources.png) — CPU, память, диск и сетевой
-  трафик ВМ приложения (node_exporter).
+  трафик ВМ приложения (node_exporter);
 - ![Nginx Monitoring](assets/nginx-monitoring.png) — дашборд метрик Nginx: статус (`nginx_up`), активные соединения, reading/writing/waiting и RPS (`rate(nginx_http_requests_total[1m])`).
 
 ### Логирование (Loki + Promtail)
@@ -515,13 +542,35 @@ for i in {1..100}; do curl -s -o /dev/null http://130.193.58.173:8080/api/bullet
 
 - ![Alert rules Firing](assets/grafana-alert-rules-firing.png) — список alert-правил
   в Grafana: правило в состоянии **Firing** после остановки контейнера приложения;
+- ![Alert rules Pending](assets/grafana-alert-rules-pending.png) — переходное
+  состояние **Pending**: условие выполняется, окно `for` ещё не отработало
+  (ContainerDown — окно 1 мин, MetricsMissing — окно 5 мин);
 - ![Alert rules Nginx 5xx](assets/grafana-alert-rules-nginx-5xx.png) — правило
   **Nginx 5xx Errors** (LogQL-алерт по логам Loki) в нормальном состоянии:
   правило активно, оценивается каждую минуту, ошибок 5xx нет;
 - ![Email notification](assets/grafana-email-notification.png) — письмо-уведомление
   Grafana, реально доставленное на почту (подтверждение работы SMTP-канала).
 
-## Инцидент 30.11.2026: таргет spring_actuator DOWN после перезапуска ВМ
+## Инциденты
+
+### Инцидент 08.12.2026: ContainerDown горел Firing при работающем контейнере
+
+После деплоя алертинга правило ContainerDown находилось в состоянии Firing
+четверо суток, хотя контейнер приложения работал, а все таргеты Prometheus
+(включая `spring_actuator`) были в статусе UP.
+
+Диагностика: проверка таргетов (`/targets` — все UP), просмотр выражения правила
+в provisioning-файле. Причина: в запросе стояло `up{job="spring_actuator"} == 0` —
+при живом контейнере (`up = 1`) это выражение возвращает **пустой результат**,
+Grafana трактует его как NoData, а `noDataState: Alerting` переводил правило
+в Firing. Правило срабатывало «наоборот» — на отсутствие данных, а не на падение.
+
+Исправление: запрос изменён на `up{job="spring_actuator"}` без сравнения, порог
+срабатывания («меньше 1») задан в условии правила. После `make monitoring` и
+обновления provisioning правило перешло в Normal, полный цикл
+«stop → Pending → Firing → письмо → start → Normal» проверен успешно.
+
+### Инцидент 30.11.2026: таргет spring_actuator DOWN после перезапуска ВМ
 
 После перезапуска ВМ приложения Nginx поднялся с прежней конфигурацией, в которой
 Basic-аутентификация действовала на весь `/actuator/` — Prometheus стал получать

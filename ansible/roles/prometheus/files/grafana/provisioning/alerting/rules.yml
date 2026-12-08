@@ -1,259 +1,375 @@
 apiVersion: 1
 groups:
-  - orgId: 1
-    name: application-health
-    folder: Alerts
-    interval: 1m
-    rules:
-      - uid: container-down
-        title: ContainerDown
-        condition: C
-        for: 1m
-        noDataState: Alerting
-        execErrState: Error
-        annotations:
-          summary: Контейнер приложения упал
-          description: Метрика up для job=spring_actuator отсутствует более 1 минуты
-        labels:
-          severity: critical
-          service: bulletin-board
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 600
-              to: 0
-            datasourceUid: prometheus
-            model:
-              datasource:
-                type: prometheus
-                uid: prometheus
-              expr: absent(up{job="spring_actuator"})
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              refId: A
-          - refId: C
+- orgId: 1
+  name: application-health
+  folder: Alerts
+  interval: 1m
+  rules:
+  - uid: container-down
+    title: ContainerDown
+    condition: C
+    for: 1m
+    noDataState: Alerting
+    execErrState: Error
+    annotations:
+      summary: Контейнер приложения упал
+      description: Метрика up для job=spring_actuator равна 0 более 1 минуты
+    labels:
+      severity: critical
+      service: bulletin-board
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        datasource:
+          type: prometheus
+          uid: prometheus
+        expr: up{job="spring_actuator"}
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        conditions:
+        - evaluator:
+            params:
+            - 1
+            type: lt
+          operator:
+            type: and
+          query:
             datasourceUid: __expr__
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - 0
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    datasourceUid: __expr__
-                    model: {}
-                  reducer:
-                    params: []
-                    type: gt
-                  type: query
-              datasource:
-                name: Expression
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              reducer: last
-              refId: C
-              settings:
-                mode: dropNN
-                NN: 0
-              type: threshold
-            relativeTimeRange:
-              from: 0
-              to: 0
-
-      - uid: high-5xx-errors
-        title: High5xxErrors
-        condition: C
-        for: 2m
-        noDataState: NoData
-        execErrState: Error
-        annotations:
-          summary: Рост ошибок 5xx
-          description: Зафиксированы ошибки 5xx за последние 5 минут
-        labels:
-          severity: critical
-          service: bulletin-board
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 600
-              to: 0
-            datasourceUid: prometheus
-            model:
-              datasource:
-                type: prometheus
-                uid: prometheus
-              expr: sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              refId: A
-          - refId: C
+            model: {}
+          reducer:
+            params: []
+            type: gt
+          type: query
+        datasource:
+          name: Expression
+          type: __expr__
+          uid: __expr__
+        expression: A
+        intervalMs: 1000
+        maxDataPoints: 43200
+        reducer: last
+        refId: C
+        settings:
+          mode: dropNN
+          NN: 0
+        type: threshold
+      relativeTimeRange:
+        from: 0
+        to: 0
+  - uid: high-5xx-errors
+    title: High5xxErrors
+    condition: C
+    for: 2m
+    noDataState: NoData
+    execErrState: Error
+    annotations:
+      summary: Рост ошибок 5xx
+      description: Зафиксированы ошибки 5xx за последние 5 минут
+    labels:
+      severity: critical
+      service: bulletin-board
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        datasource:
+          type: prometheus
+          uid: prometheus
+        expr: sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        conditions:
+        - evaluator:
+            params:
+            - 0
+            type: gt
+          operator:
+            type: and
+          query:
             datasourceUid: __expr__
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - 0
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    datasourceUid: __expr__
-                    model: {}
-                  reducer:
-                    params: []
-                    type: gt
-                  type: query
-              datasource:
-                name: Expression
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              reducer: last
-              refId: C
-              settings:
-                mode: dropNN
-                NN: 0
-              type: threshold
-            relativeTimeRange:
-              from: 0
-              to: 0
-
-  - orgId: 1
-    name: system-resources
-    folder: Alerts
-    interval: 1m
-    rules:
-      - uid: disk-space-low
-        title: DiskSpaceLow
-        condition: C
-        for: 5m
-        noDataState: NoData
-        execErrState: Error
-        annotations:
-          summary: Заполнение корневого диска больше 85%
-        labels:
-          severity: warning
-          service: vm-system
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 600
-              to: 0
-            datasourceUid: prometheus
-            model:
-              datasource:
-                type: prometheus
-                uid: prometheus
-              expr: |-
-                100 - (
-                  node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
-                  / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
-                  * 100
-                )
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              refId: A
-          - refId: C
+            model: {}
+          reducer:
+            params: []
+            type: gt
+          type: query
+        datasource:
+          name: Expression
+          type: __expr__
+          uid: __expr__
+        expression: A
+        intervalMs: 1000
+        maxDataPoints: 43200
+        reducer: last
+        refId: C
+        settings:
+          mode: dropNN
+          NN: 0
+        type: threshold
+      relativeTimeRange:
+        from: 0
+        to: 0
+  - uid: metrics-missing
+    title: MetricsMissing
+    condition: C
+    for: 5m
+    noDataState: Alerting
+    execErrState: Error
+    annotations:
+      summary: Нет метрик от spring_actuator или node_exporter
+      description: Метрика up для job=spring_actuator или node_exporter равна 0 или отсутствует более 5 минут
+    labels:
+      severity: critical
+      service: bulletin-board
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        datasource:
+          type: prometheus
+          uid: prometheus
+        expr: up{job=~"spring_actuator|node_exporter"}
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        conditions:
+        - evaluator:
+            params:
+            - 1
+            type: lt
+          operator:
+            type: and
+          query:
             datasourceUid: __expr__
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - 85
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    datasourceUid: __expr__
-                    model: {}
-                  reducer:
-                    params: []
-                    type: gt
-                  type: query
-              datasource:
-                name: Expression
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              reducer: last
-              refId: C
-              settings:
-                mode: dropNN
-                NN: 0
-              type: threshold
-            relativeTimeRange:
-              from: 0
-              to: 0
-
-      - uid: high-cpu-usage
-        title: HighCPUUsage
-        condition: C
-        for: 5m
-        noDataState: NoData
-        execErrState: Error
-        annotations:
-          summary: Высокая загрузка CPU (больше 90%)
-        labels:
-          severity: warning
-          service: vm-system
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 600
-              to: 0
-            datasourceUid: prometheus
-            model:
-              datasource:
-                type: prometheus
-                uid: prometheus
-              expr: |-
-                100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              refId: A
-          - refId: C
+            model: {}
+          reducer:
+            params: []
+            type: gt
+          type: query
+        datasource:
+          name: Expression
+          type: __expr__
+          uid: __expr__
+        expression: A
+        intervalMs: 1000
+        maxDataPoints: 43200
+        reducer: last
+        refId: C
+        settings:
+          mode: dropNN
+          NN: 0
+        type: threshold
+      relativeTimeRange:
+        from: 0
+        to: 0
+- orgId: 1
+  name: system-resources
+  folder: Alerts
+  interval: 1m
+  rules:
+  - uid: disk-space-low
+    title: DiskSpaceLow
+    condition: C
+    for: 5m
+    noDataState: NoData
+    execErrState: Error
+    annotations:
+      summary: Заполнение корневого диска больше 85%
+      description: Заполнение корневого раздела / превысило 85% более 5 минут
+    labels:
+      severity: warning
+      service: vm-system
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        datasource:
+          type: prometheus
+          uid: prometheus
+        expr: "100 - (\n  node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}\n  / node_filesystem_size_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}\n  * 100\n)"
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        conditions:
+        - evaluator:
+            params:
+            - 85
+            type: gt
+          operator:
+            type: and
+          query:
             datasourceUid: __expr__
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - 90
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    datasourceUid: __expr__
-                    model: {}
-                  reducer:
-                    params: []
-                    type: gt
-                  type: query
-              datasource:
-                name: Expression
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              reducer: last
-              refId: C
-              settings:
-                mode: dropNN
-                NN: 0
-              type: threshold
-            relativeTimeRange:
-              from: 0
-              to: 0
+            model: {}
+          reducer:
+            params: []
+            type: gt
+          type: query
+        datasource:
+          name: Expression
+          type: __expr__
+          uid: __expr__
+        expression: A
+        intervalMs: 1000
+        maxDataPoints: 43200
+        reducer: last
+        refId: C
+        settings:
+          mode: dropNN
+          NN: 0
+        type: threshold
+      relativeTimeRange:
+        from: 0
+        to: 0
+  - uid: high-cpu-usage
+    title: HighCPUUsage
+    condition: C
+    for: 5m
+    noDataState: NoData
+    execErrState: Error
+    annotations:
+      summary: Высокая загрузка CPU (больше 90%)
+      description: Загрузка CPU выше 90% более 5 минут
+    labels:
+      severity: warning
+      service: vm-system
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        datasource:
+          type: prometheus
+          uid: prometheus
+        expr: 100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        conditions:
+        - evaluator:
+            params:
+            - 90
+            type: gt
+          operator:
+            type: and
+          query:
+            datasourceUid: __expr__
+            model: {}
+          reducer:
+            params: []
+            type: gt
+          type: query
+        datasource:
+          name: Expression
+          type: __expr__
+          uid: __expr__
+        expression: A
+        intervalMs: 1000
+        maxDataPoints: 43200
+        reducer: last
+        refId: C
+        settings:
+          mode: dropNN
+          NN: 0
+        type: threshold
+      relativeTimeRange:
+        from: 0
+        to: 0
+- orgId: 1
+  name: nginx-errors
+  folder: Alerts
+  interval: 1m
+  rules:
+  - uid: nginx-5xx-errors
+    title: Nginx 5xx Errors
+    condition: C
+    for: 1m
+    noDataState: NoData
+    execErrState: Error
+    annotations:
+      summary: Рост ошибок 5xx в access-логах Nginx
+      description: В JSON-логах Nginx за последние 5 минут зафиксированы ответы со статусом 5xx
+    labels:
+      severity: warning
+      service: bulletin-board
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: loki
+      model:
+        datasource:
+          type: loki
+          uid: loki
+        expr: sum(rate({job="nginx"} | json | status >= 500 [5m]))
+        queryType: range
+        refId: A
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        conditions:
+        - evaluator:
+            params:
+            - 0
+            type: gt
+          operator:
+            type: and
+          query:
+            datasourceUid: __expr__
+            model: {}
+          reducer:
+            params: []
+            type: gt
+          type: query
+        datasource:
+          name: Expression
+          type: __expr__
+          uid: __expr__
+        expression: A
+        intervalMs: 1000
+        maxDataPoints: 43200
+        reducer: last
+        refId: C
+        settings:
+          mode: dropNN
+          NN: 0
+        type: threshold
+      relativeTimeRange:
+        from: 0
+        to: 0
