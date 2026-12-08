@@ -6,5 +6,5 @@ contactPoints:
       - uid: email-alerts
         type: email
         settings:
-          addresses: tvoja.pochta@example.com
+          addresses: maksim.golovin1@yandex.ru
         disableResolveMessage: false

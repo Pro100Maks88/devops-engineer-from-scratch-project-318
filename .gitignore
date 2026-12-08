@@ -2,3 +2,5 @@ ansible/.env
 .env
 .DS_Store
 .ansible
+ansible/roles/geerlingguy.docker/
+ansible/roles/prometheus.prometheus/

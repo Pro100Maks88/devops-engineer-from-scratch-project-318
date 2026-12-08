@@ -1,5 +1,14 @@
 ---
-# Ansible-коллекции проекта. Роли используют модули Docker
-# (docker_container, docker_network) из community.docker.
+# Ansible-зависимости проекта.
+# Роли используют модули Docker (docker_container, docker_network)
+# из коллекции community.docker.
 collections:
   - name: community.docker
+  # node_exporter ставится готовой ролью из этой коллекции
+  - name: prometheus.prometheus
+
+# Роли из Galaxy
+roles:
+  - name: geerlingguy.docker
+    version: 7.4.7
+
