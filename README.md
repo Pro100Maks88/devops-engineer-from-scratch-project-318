@@ -76,10 +76,26 @@ cd devops-engineer-from-scratch-project-318
 
 Дальше все команды выполняются из корня проекта.
 
-### 4. Переменные окружения
+### 4. Зависимости Ansible
 
-Создайте локальный файл секретов `ansible/.env` и заполните его
-(значения — данные вашего окружения):
+Внешние зависимости объявлены в `requirements.yml` (в корне проекта): роль
+`geerlingguy.docker` (ставит Docker на обе ВМ) и коллекция
+`prometheus.prometheus` (из неё используется роль `node_exporter` для
+системных метрик). Установить их нужно один раз перед первым деплоем:
+
+```bash
+make deps        # установка роли geerlingguy.docker и коллекций из requirements.yml
+```
+
+(или вручную: `ansible-galaxy install -r requirements.yml -p ansible/roles`
+для ролей и `ansible-galaxy collection install -r requirements.yml` для
+коллекций). Роль устанавливается в `ansible/roles/`, коллекции — в стандартный
+каталог Ansible.
+
+### 5. Переменные окружения
+
+Секреты и параметры стенда хранятся в одном месте — локальном файле
+`ansible/.env`. Создайте его и заполните значениями вашего окружения:
 
 | Переменная | Назначение |
 | :--- | :--- |
@@ -90,26 +106,13 @@ cd devops-engineer-from-scratch-project-318
 | Секреты S3 (`STORAGE_S3_*`) | Доступ к Object Storage |
 
 Файл `ansible/.env` не попадает в репозиторий (см. `.gitignore`) — он нужен
-только на машине, с которой выполняется деплой.
-
-### 5. Переменные Vault
-
-Секреты, которые Ansible читает на стороне серверов (реквизиты БД, S3),
-хранятся в зашифрованном виде через Ansible Vault:
-
-```bash
-cd ansible
-ansible-vault create group_vars/all/vault.yml
-```
-
-Внутри — переменные с префиксом `vault_` (реквизиты PostgreSQL и Object Storage).
-Пароль от Vault хранится в локальном файле (вне репозитория, путь прописан в
-`ansible.cfg` через `vault_password_file`). Расшифровка происходит автоматически
-при запуске `make deploy` / `make monitoring`.
+только на машине, с которой выполняется деплой. Ansible и Makefile подгружают
+его автоматически при запуске `make deploy` / `make monitoring`.
 
 ### 6. Запуск
 
 ```bash
+make deps        # установка внешних ролей и коллекций (один раз)
 make ping        # проверка доступности обеих ВМ
 make deploy      # деплой приложения (Nginx, Docker, экспортеры)
 make monitoring  # деплой стека мониторинга (Prometheus, Grafana, Loki, Promtail)
@@ -184,7 +187,8 @@ curl -s -u "${METRICS_USER}:${METRICS_PASSWORD}" http://130.193.58.173/actuator/
 
 - **Spring Boot Actuator** (Micrometer) — эндпоинт `/actuator/prometheus` за Nginx
   (скрейп из приватной подсети мониторинга);
-- **node_exporter** — системные метрики ВМ (роль `node_exporter` в Ansible);
+- **node_exporter** — системные метрики ВМ (устанавливается ролью `node_exporter`
+  из коллекции `prometheus.prometheus`, см. `ansible/deploy.yml`);
 - **nginx-prometheus-exporter** — метрики Nginx (роль `nginx-exporter` в Ansible),
   см. раздел [Nginx Prometheus Exporter](#nginx-prometheus-exporter).
 
@@ -281,7 +285,8 @@ curl -s http://51.250.39.118:9090/api/v1/targets | python3 -m json.tool \
 
 ### Порядок сбора
 
-1. node_exporter слушает `9100` на `127.0.0.1`.
+1. node_exporter установлен ролью `node_exporter` из коллекции
+   `prometheus.prometheus` и слушает `9100` (скрейпится по приватной подсети).
 2. nginx-exporter слушает `9113` (привязка к приватной подсети, см. ниже).
 3. Prometheus на отдельной ВМ `51.250.39.118` (группа `monitoring`) скрейпит:
    - `http://10.130.0.15/actuator/prometheus` — через Nginx, по приватной подсети
@@ -628,6 +633,9 @@ Basic-аутентификация действовала на весь `/actuat
 - `ansible/monitoring.yml` — деплой стека наблюдаемости
   (Prometheus, Grafana, Loki, Promtail) на обе ВМ;
 - `ansible/inventory.ini` — инвентарь (список хостов) для Ansible;
+- `requirements.yml` (в корне проекта) — внешние зависимости Ansible: роль
+  `geerlingguy.docker` и коллекция `prometheus.prometheus` (роль node_exporter),
+  устанавливаются через `make deps`;
 - `ansible/.env` — переменные окружения (секреты), создаётся локально,
   в репозиторий не попадает (см. `.gitignore`).
 
@@ -646,6 +654,7 @@ ansible/roles/
 Все операции выполняются через Makefile в корне проекта:
 
 ```bash
+make deps         # Установка внешних ролей и коллекций из requirements.yml (ansible-galaxy install)
 make ping         # Проверка доступности обеих ВМ (ansible ping)
 make deploy       # Запуск плейбука ansible/deploy.yml: подготовка сервера и раскатка приложения
 make monitoring   # Деплой Prometheus, Grafana, Loki и Promtail (включая provisioning алертинга)
@@ -660,9 +669,10 @@ make test         # ping хостов + smoke-тест
 ```
 
 Проверка `make lint` использует файл `ansible/.ansible-lint`: из неё исключены
-сторонняя роль `geerlingguy.docker` и статические ассеты Grafana
-(`roles/grafana/files`) — это ассеты, а не Ansible-код; собственные плейбуки,
-роли и шаблоны проверяются полностью.
+сторонняя роль `geerlingguy.docker`, коллекция `prometheus.prometheus` и
+статические ассеты Grafana (`roles/grafana/files`) — это ассеты и внешние
+зависимости, а не код проекта; собственные плейбуки, роли и шаблоны
+проверяются полностью.
 
 ## Примеры проверки работы
 
@@ -681,4 +691,3 @@ Swagger UI доступен по адресу: http://130.193.58.173/swagger-ui/
 ## О Хекслете
 
 [Хекслет](https://ru.hexlet.io/) — школа программирования: авторские программы обучения с практикой, поддержкой наставников и реальными проектами, которые остаются в резюме. Этот репозиторий — один из таких проектов.
-

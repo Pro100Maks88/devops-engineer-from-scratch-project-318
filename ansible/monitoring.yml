@@ -3,6 +3,7 @@
   hosts: monitoring
   become: true
   roles:
+    - geerlingguy.docker
     - prometheus
     - loki
     - grafana

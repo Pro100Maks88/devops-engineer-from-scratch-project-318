@@ -5,13 +5,17 @@ SERVER := golovinmd@$(APP_HOST)
 MONITORING_SERVER := maxim@$(MONITORING_HOST)
 APP_PRIVATE_IP := 10.130.0.15
 
-.PHONY: deploy ping status logs health metrics node-metrics monitoring nginx-status smoke lint test
+.PHONY: deps deploy ping status logs health metrics node-metrics monitoring nginx-status smoke lint test
+
+deps: ## Установка внешних Ansible-ролей и коллекций из requirements.yml
+	ansible-galaxy install -r requirements.yml -p $(ANSIBLE_DIR)/roles/ --force
+	ansible-galaxy collection install -r requirements.yml --force
 
 deploy:
 	cd $(ANSIBLE_DIR) && set -a && . ./.env && ansible-playbook -i inventory.ini deploy.yml
 
-ping:
-	cd $(ANSIBLE_DIR) && set -a && . ./.env && ansible webservers -i inventory.ini -m ping
+ping: ## Проверка доступности обеих ВМ (ansible ping)
+	cd $(ANSIBLE_DIR) && set -a && . ./.env && ansible all -i inventory.ini -m ping
 
 status:
 	ssh $(SERVER) "docker ps"
@@ -43,6 +47,5 @@ lint: ## Проверка ansible-ролей линтером
 test: ## Проверка доступности хостов и сервисов (ping + smoke)
 	$(MAKE) ping
 	$(MAKE) smoke
-
 
 
